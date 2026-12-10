@@ -1,6 +1,6 @@
 // 验证 syncAnchors/renderWindow 的 posAtCoords 异常守卫：mock posAtCoords 返回"开头 off"(模拟 WKWebView content/大段区偶发把视口中段错映射成段首 off)，
 // 断言预览不跳回开头、编辑器不被 reset 到开头。
-import { chromium } from 'playwright-core';
+import { launch } from './e2e-browser.mjs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 
@@ -8,7 +8,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 const HTML = process.argv[2] || 'dist/index.html';
 const fileUrl = 'file://' + join(ROOT, HTML);
-const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 function genDoc() {
   const parts = []; let n = 0;
@@ -25,7 +24,7 @@ function genDoc() {
   return parts.join('\n');
 }
 
-const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 await page.goto(fileUrl);
 await page.waitForSelector('.cm-editor');

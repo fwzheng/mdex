@@ -6,7 +6,7 @@
 </details>
 
 
-# MDeX v2.4.0 (macOS · Windows · Linux · Tauri v2)
+# MDeX v3.0.0 (macOS · Windows · Linux · Tauri v2)
 
 > **MDeX** · "em-dex" (/ˌemˈdɛks/) гэж дуудна — M үсгийн дараа "dex" гэж бичигдсэн, хоёр үе бүхий үг.
 
@@ -163,11 +163,11 @@ macOS дээр `⌘`, Windows / Linux дээр `Ctrl` ашиглана.
 
 ---
 
-## 📤 Экспорт (Өөрөөр хадгалах)
+## 📤 Экспорт
 
-"Өөрөөр хадгалах"-г дарж форматаа сонгоно уу:
+"Экспорт"-г дарж форматаа сонгоно уу:
 
-- **Markdown (.md)**: эхийг хадгалах ба одоогийн табын нэр / замыг шинэчлэх.
+- **Markdown (.md)**: эх файлын хуулбарыг (түүний дурдсан зурагтуудын хамт) хадгална; одоогийн таб нь анхны файл дээрээ үлдэнэ.
 - **HTML (.html)**: биеэ даасан HTML ба CSS + кодын өнгө оруулалт шингээгдсэн; математик нь `$…$` бичвэрээр хадгалагдаж, шингээсэн KaTeX-ээр автоматаар дүрслэгдэнэ.
 - **PDF вектор**: системийн хэвлэх диалог, вектор гаралт, ямар ч хэмжээсэнд тод. "Save as PDF"-г сонгоно уу.
 - **LaTeX (.tex)**: эмхэтгэгдэх боломжтой `.tex` эх рүү хөрвүүлэгдэнэ (documentclass болон багцуудтай; математик хэвээрээ). Нэг хувь экспортлоно.
@@ -195,25 +195,45 @@ macOS дээр `⌘`, Windows / Linux дээр `Ctrl` ашиглана.
 markdown/
 ├── app-shell.html          # фронтэнд бүрхүүл (HTML+CSS); аппын логик src/app.js-д байна
 ├── src/
-│   ├── app.js              # аппын логик (// @ts-check; build-html.mjs-ээр dist рүү шингээгдсэн)
-│   ├── i18n.js            # 17-language UI strings (pure data; window.I18N, split from app.js)
+│   ├── main.js            # entry point bundled by esbuild (import order = execution order)
+│   ├── app.js             # assembly root (// @ts-check): app-level state, wiring of the modules below, init
+│   ├── log.js             # logging & diagnostics: ring buffer, global error capture, debug tags (window.MDEX_LOG / __mdex)
+│   ├── i18n.js            # 17-language UI strings (pure data, ES module export)
+│   ├── i18n/index.mjs     # current-language state + t() (getLang / setCurLang / RTL_LANGS)
+│   ├── menu/index.mjs    # native-menu action dispatcher (createMenuDispatcher)
+│   ├── core/*.mjs         # pure-logic modules with no DOM / global access (paths, html, latex, wikilink, undo-budget, img-ref)
+│   ├── editor/*.mjs      # editor-side modules (edit helpers; nav history + undo stack + replaceRange)
+│   ├── session/drafts.mjs  # draft/session autosave (IndexedDB + localStorage fallback; createDraftStore)
+│   ├── tabs/index.mjs     # documents/tabs: open, save, save-as, close confirm, examples (createTabModule)
+│   ├── workspace/index.mjs  # folder sidebar / vault index / backlinks panel (createWorkspace)
+│   ├── sync/*.mjs        # editor↔preview sync: scroll sync = timing + policy (pure state machine) + geometry + wiring (index.mjs); click-to-locate (click.mjs)
+│   ├── render/*.mjs       # rendering: main pipeline + mermaid (index.mjs), preview virtualization, BibTeX citations
+│   ├── ui/*.mjs           # UI helpers (toast, dom, swallow, image viewer, font zoom)
+│   ├── ai/index.mjs       # AI assist panel (createAiModule(ctx): ~1000 lines, deps passed in explicitly)
+│   ├── export/*.mjs       # export pipelines: LaTeX, HTML↔Markdown, vector PDF (createXxx(deps))
 │   ├── help.js            # help-document data (HELP_STRINGS + SK/sc/CITE_HELP_*, window.HELP_DATA)
-│   └── globals.d.ts        # төрлийн шалгалтын vendor / Window төрлийн тунхаглалууд
-├── tsconfig.json           # төрлийн шалгалтын тохиргоо (tsc --noEmit; bundlerгүй)
+│   ├── cm-entry.js        # CodeMirror 6 API surface → window.CM (bundled to vendor/codemirror.js by `npm run build:cm`)
+│   ├── globals.d.ts       # vendor / Window type declarations for type-checking
+│   ├── cm-globals.d.ts    # window.CM typed from the @codemirror/* packages
+│   └── app-types.d.ts     # shared app types (editor adapter, search marks, …)
+├── tsconfig.json           # төрлийн шалгалтын тохиргоо (npm run typecheck)
+├── tsconfig.strict.json  # strict цагаан жагсаалт (цэвэр модулиуд аль хэдийн `strict: true`-ээр шалгагдсан)
 ├── tools/
-│   ├── fetch-vendor.mjs    # нэг удаа: deps-ийг vendor/ рүү татах + бүрэн бүтэн байдлын түгжээ (зөвхөн энд онлайн)
-│   ├── build-html.mjs      # vendor + src/app.js + i18n.js + help.js-ийг dist/index.html рүү шингээх (KaTeX фонтууд → base64)
-│   └── test-pure.mjs       # фронтэндийн цэвэр функцын тестүүд (npm test)
+│   ├── fetch-vendor.mjs    # one-time: download deps into vendor/ + integrity lock (online only here)
+│   ├── build-codemirror.mjs  # bundle @codemirror/* into vendor/codemirror.js, applying the patches declared in cm-patches.mjs (`--check` verifies byte-for-byte)
+│   ├── build-html.mjs      # bundle src/ (esbuild, entry src/main.js) + inline vendor into dist/index.html (KaTeX fonts → base64)
+│   ├── e2e.mjs             # end-to-end runner (`npm run test:e2e`); e2e-browser.mjs picks Chromium / WebKit; the scripts are test-*.mjs
+│   └── test-pure.mjs       # frontend unit tests + engineering guards (`npm test`); test-sync-policy.mjs covers the scroll-sync state machine
 ├── dist/index.html         # бүтээгдэхүүний гаралт: бие даасан нэг файл (Tauri frontendDist)
-├── vendor/                 # татаж авах кэш + integrity.json (.gitignore)
-├── package.json            # @tauri-apps/cli + typescript(dev) + скриптүүд
+├── vendor/                 # татаж авах кэш + integrity.json
+├── package.json            # @tauri-apps/cli + typescript(dev) + esbuild + playwright-core + скриптүүд
 └── src-tauri/
-    ├── Cargo.toml          # tauri 2 + dialog / single-instance + encoding_rs
+    ├── Cargo.toml          # tauri 2 + dialog / single-instance / log plugins + encoding_rs
     ├── build.rs            # tauri_build::build()
     ├── tauri.conf.json     # 1200×750 цонх, хатуу CSP, icon-ууд, .md холбоо, цэсний hook
     ├── capabilities/default.json
     ├── icons/              # `cargo tauri icon`-оос бүрэн icon олонлог
-    └── src/{main.rs, lib.rs}   # цэс + файл IO + олон цонхны чиглүүлэлт + атомыг бичих / файлын өмчлөл
+    └── src/                # lib.rs (assembly: `run()`) + 9 modules: path_guard, fsx, state, windows, files, wiki, menu, ai, logging
 ```
 
 ---
@@ -226,7 +246,7 @@ markdown/
 | Цонхны хэмжээ | `tauri.conf.json` → `app.windows[0]` (анхдагч 1200×750) |
 | Icon-ууд | эх зургийг солиод, дараа нь `npm run icon` |
 | Загварын өнгө / фонт | `app-shell.html`-ийн дээрх `:root` CSS хувьсагчууд |
-| Цэсний зүйлс | `src-tauri/src/lib.rs` дахь `build_menu()` |
+| Цэсний зүйлс | `src-tauri/src/menu.rs` дахь `build_menu()` |
 | UI бичвэрүүд / тусламжийн баримт | `src/app.js` дахь `I18N` / `HELP_STRINGS` |
 | Хамаатлагийн хувилбарууд | `tools/fetch-vendor.mjs`-ийн дээрх `VERSIONS` (дараа нь `npm run fetch -- --force`) |
 

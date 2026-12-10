@@ -6,7 +6,7 @@
 </details>
 
 
-# MDeX v2.4.0 (macOS · Windows · Linux · Tauri v2)
+# MDeX v3.0.0 (macOS · Windows · Linux · Tauri v2)
 
 > **MDeX** · se pronuncia "em-dex" (/ˌemˈdɛks/) — la letra M seguida de "dex", dos sílabas.
 
@@ -163,11 +163,11 @@ Usa `⌘` en macOS, `Ctrl` en Windows / Linux.
 
 ---
 
-## 📤 Exportación (Guardar como)
+## 📤 Exportación
 
-Haz clic en "Guardar como" y elige un formato:
+Haz clic en "Exportar" y elige un formato:
 
-- **Markdown (.md)**: guarda el código fuente y actualiza el nombre / ruta de la pestaña actual.
+- **Markdown (.md)**: guarda una copia del archivo fuente (con sus imágenes); la pestaña actual sigue en el archivo original.
 - **HTML (.html)**: HTML autónomo con CSS incrustado + resaltado de código; las fórmulas se mantienen como literales `$…$`, auto-renderizadas por KaTeX incrustado.
 - **PDF vectorial**: diálogo de impresión del sistema, salida vectorial, nítido en cualquier nivel de zoom. Elige "Guardar como PDF".
 - **LaTeX (.tex)**: convertido a un código fuente `.tex` compilable (con documentclass y paquetes; las fórmulas se mantienen tal cual). Exporta una copia.
@@ -195,25 +195,45 @@ Código fuente: <https://github.com/fwzheng/mdex>. Sigue las instrucciones de co
 markdown/
 ├── app-shell.html          # shell del frontend (HTML+CSS); la lógica de la app está en src/app.js
 ├── src/
-│   ├── app.js              # lógica de la aplicación (// @ts-check; integrada en dist por build-html.mjs)
-│   ├── i18n.js            # 17-language UI strings (pure data; window.I18N, split from app.js)
+│   ├── main.js            # entry point bundled by esbuild (import order = execution order)
+│   ├── app.js             # assembly root (// @ts-check): app-level state, wiring of the modules below, init
+│   ├── log.js             # logging & diagnostics: ring buffer, global error capture, debug tags (window.MDEX_LOG / __mdex)
+│   ├── i18n.js            # 17-language UI strings (pure data, ES module export)
+│   ├── i18n/index.mjs     # current-language state + t() (getLang / setCurLang / RTL_LANGS)
+│   ├── menu/index.mjs    # native-menu action dispatcher (createMenuDispatcher)
+│   ├── core/*.mjs         # pure-logic modules with no DOM / global access (paths, html, latex, wikilink, undo-budget, img-ref)
+│   ├── editor/*.mjs      # editor-side modules (edit helpers; nav history + undo stack + replaceRange)
+│   ├── session/drafts.mjs  # draft/session autosave (IndexedDB + localStorage fallback; createDraftStore)
+│   ├── tabs/index.mjs     # documents/tabs: open, save, save-as, close confirm, examples (createTabModule)
+│   ├── workspace/index.mjs  # folder sidebar / vault index / backlinks panel (createWorkspace)
+│   ├── sync/*.mjs        # editor↔preview sync: scroll sync = timing + policy (pure state machine) + geometry + wiring (index.mjs); click-to-locate (click.mjs)
+│   ├── render/*.mjs       # rendering: main pipeline + mermaid (index.mjs), preview virtualization, BibTeX citations
+│   ├── ui/*.mjs           # UI helpers (toast, dom, swallow, image viewer, font zoom)
+│   ├── ai/index.mjs       # AI assist panel (createAiModule(ctx): ~1000 lines, deps passed in explicitly)
+│   ├── export/*.mjs       # export pipelines: LaTeX, HTML↔Markdown, vector PDF (createXxx(deps))
 │   ├── help.js            # help-document data (HELP_STRINGS + SK/sc/CITE_HELP_*, window.HELP_DATA)
-│   └── globals.d.ts        # declaraciones de tipos vendor / Window para verificación de tipos
-├── tsconfig.json           # config de verificación de tipos (tsc --noEmit; sin bundler)
+│   ├── cm-entry.js        # CodeMirror 6 API surface → window.CM (bundled to vendor/codemirror.js by `npm run build:cm`)
+│   ├── globals.d.ts       # vendor / Window type declarations for type-checking
+│   ├── cm-globals.d.ts    # window.CM typed from the @codemirror/* packages
+│   └── app-types.d.ts     # shared app types (editor adapter, search marks, …)
+├── tsconfig.json           # config de verificación de tipos (npm run typecheck)
+├── tsconfig.strict.json  # lista blanca de strict (módulos puros ya verificados con `strict: true`)
 ├── tools/
-│   ├── fetch-vendor.mjs    # una vez: descarga dependencias en vendor/ + bloqueo de integridad (solo aquí en línea)
-│   ├── build-html.mjs      # incrusta vendor + src/app.js + i18n.js + help.js en dist/index.html (fuentes KaTeX → base64)
-│   └── test-pure.mjs       # tests de funciones puras del frontend (npm test)
+│   ├── fetch-vendor.mjs    # one-time: download deps into vendor/ + integrity lock (online only here)
+│   ├── build-codemirror.mjs  # bundle @codemirror/* into vendor/codemirror.js, applying the patches declared in cm-patches.mjs (`--check` verifies byte-for-byte)
+│   ├── build-html.mjs      # bundle src/ (esbuild, entry src/main.js) + inline vendor into dist/index.html (KaTeX fonts → base64)
+│   ├── e2e.mjs             # end-to-end runner (`npm run test:e2e`); e2e-browser.mjs picks Chromium / WebKit; the scripts are test-*.mjs
+│   └── test-pure.mjs       # frontend unit tests + engineering guards (`npm test`); test-sync-policy.mjs covers the scroll-sync state machine
 ├── dist/index.html         # salida de compilación: archivo único independiente (Tauri frontendDist)
-├── vendor/                 # caché de descargas + integrity.json (.gitignore)
-├── package.json            # @tauri-apps/cli + typescript(dev) + scripts
+├── vendor/                 # caché de descargas + integrity.json
+├── package.json            # @tauri-apps/cli + typescript(dev) + esbuild + playwright-core + scripts
 └── src-tauri/
-    ├── Cargo.toml          # tauri 2 + dialog / single-instance + encoding_rs
+    ├── Cargo.toml          # tauri 2 + dialog / single-instance / log plugins + encoding_rs
     ├── build.rs            # tauri_build::build()
     ├── tauri.conf.json     # ventana 1200×750, CSP estricta, iconos, asociación .md, hooks de menú
     ├── capabilities/default.json
     ├── icons/              # conjunto completo de iconos desde `cargo tauri icon`
-    └── src/{main.rs, lib.rs}   # menús + E/S de archivos + enrutamiento multi-ventana + escritura atómica / propiedad de archivos
+    └── src/                # lib.rs (assembly: `run()`) + 9 modules: path_guard, fsx, state, windows, files, wiki, menu, ai, logging
 ```
 
 ---
@@ -226,7 +246,7 @@ markdown/
 | Tamaño de la ventana | `tauri.conf.json` → `app.windows[0]` (predeterminado 1200×750) |
 | Iconos | sustituye la imagen fuente, luego `npm run icon` |
 | Colores del tema / fuentes | variables CSS en `:root` al inicio de `app-shell.html` |
-| Elementos del menú | `build_menu()` en `src-tauri/src/lib.rs` |
+| Elementos del menú | `build_menu()` en `src-tauri/src/menu.rs` |
 | Cadenas de UI / doc de ayuda | `I18N` / `HELP_STRINGS` en `src/app.js` |
 | Versiones de dependencias | `VERSIONS` al inicio de `tools/fetch-vendor.mjs` (luego `npm run fetch -- --force`) |
 

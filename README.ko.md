@@ -6,7 +6,7 @@
 </details>
 
 
-# MDeX v2.4.0 (macOS · Windows · Linux · Tauri v2)
+# MDeX v3.0.0 (macOS · Windows · Linux · Tauri v2)
 
 > **MDeX** · "em-dex"(/ˌemˈdɛks/)로 발음 — 글자 M 뒤에 "dex"가 오는 2음절 단어입니다.
 
@@ -163,11 +163,11 @@ macOS에서는 `⌘`, Windows / Linux에서는 `Ctrl` 를 사용하세요.
 
 ---
 
-## 📤 내보내기 (다른 이름으로 저장)
+## 📤 내보내기
 
-"다른 이름으로 저장"을 클릭하고 형식을 선택하세요:
+"내보내기"을 클릭하고 형식을 선택하세요:
 
-- **Markdown (.md)**: 소스를 저장하고 현재 탭의 이름 / 경로를 갱신합니다.
+- **Markdown (.md)**: 소스 파일의 사본(참조 이미지 포함)을 저장하며, 현재 탭은 원래 파일 그대로입니다.
 - **HTML (.html)**: CSS와 코드 하이라이트가 인라인된 자체 포함형 HTML; 수식은 `$…$` 리터럴로 유지되며 인라인된 KaTeX로 자동 렌더링됩니다.
 - **PDF 벡터**: 시스템 인쇄 대화상자, 벡터 출력, 모든 확대에서 선명. "PDF로 저장"을 선택하세요.
 - **LaTeX (.tex)**: 컴파일 가능한 `.tex` 소스로 변환(documentclass와 패키지 포함; 수식은 그대로 유지). 사본을 내보냅니다.
@@ -195,25 +195,45 @@ macOS에서는 `⌘`, Windows / Linux에서는 `Ctrl` 를 사용하세요.
 markdown/
 ├── app-shell.html          # frontend shell (HTML+CSS); app logic lives in src/app.js
 ├── src/
-│   ├── app.js              # application logic (// @ts-check; inlined into dist by build-html.mjs)
-│   ├── i18n.js            # 17-language UI strings (pure data; window.I18N, split from app.js)
+│   ├── main.js            # entry point bundled by esbuild (import order = execution order)
+│   ├── app.js             # assembly root (// @ts-check): app-level state, wiring of the modules below, init
+│   ├── log.js             # logging & diagnostics: ring buffer, global error capture, debug tags (window.MDEX_LOG / __mdex)
+│   ├── i18n.js            # 17-language UI strings (pure data, ES module export)
+│   ├── i18n/index.mjs     # current-language state + t() (getLang / setCurLang / RTL_LANGS)
+│   ├── menu/index.mjs    # native-menu action dispatcher (createMenuDispatcher)
+│   ├── core/*.mjs         # pure-logic modules with no DOM / global access (paths, html, latex, wikilink, undo-budget, img-ref)
+│   ├── editor/*.mjs      # editor-side modules (edit helpers; nav history + undo stack + replaceRange)
+│   ├── session/drafts.mjs  # draft/session autosave (IndexedDB + localStorage fallback; createDraftStore)
+│   ├── tabs/index.mjs     # documents/tabs: open, save, save-as, close confirm, examples (createTabModule)
+│   ├── workspace/index.mjs  # folder sidebar / vault index / backlinks panel (createWorkspace)
+│   ├── sync/*.mjs        # editor↔preview sync: scroll sync = timing + policy (pure state machine) + geometry + wiring (index.mjs); click-to-locate (click.mjs)
+│   ├── render/*.mjs       # rendering: main pipeline + mermaid (index.mjs), preview virtualization, BibTeX citations
+│   ├── ui/*.mjs           # UI helpers (toast, dom, swallow, image viewer, font zoom)
+│   ├── ai/index.mjs       # AI assist panel (createAiModule(ctx): ~1000 lines, deps passed in explicitly)
+│   ├── export/*.mjs       # export pipelines: LaTeX, HTML↔Markdown, vector PDF (createXxx(deps))
 │   ├── help.js            # help-document data (HELP_STRINGS + SK/sc/CITE_HELP_*, window.HELP_DATA)
-│   └── globals.d.ts        # vendor / Window type declarations for type-checking
-├── tsconfig.json           # type-check config (tsc --noEmit; no bundler)
+│   ├── cm-entry.js        # CodeMirror 6 API surface → window.CM (bundled to vendor/codemirror.js by `npm run build:cm`)
+│   ├── globals.d.ts       # vendor / Window type declarations for type-checking
+│   ├── cm-globals.d.ts    # window.CM typed from the @codemirror/* packages
+│   └── app-types.d.ts     # shared app types (editor adapter, search marks, …)
+├── tsconfig.json           # type-check config (npm run typecheck)
+├── tsconfig.strict.json  # strict 화이트리스트(순수 모듈은 이미 `strict: true`로 검사됨)
 ├── tools/
 │   ├── fetch-vendor.mjs    # one-time: download deps into vendor/ + integrity lock (online only here)
-│   ├── build-html.mjs      # inline vendor + src/app.js + i18n.js + help.js into dist/index.html (KaTeX fonts → base64)
-│   └── test-pure.mjs       # frontend pure-function tests (npm test)
+│   ├── build-codemirror.mjs  # bundle @codemirror/* into vendor/codemirror.js, applying the patches declared in cm-patches.mjs (`--check` verifies byte-for-byte)
+│   ├── build-html.mjs      # bundle src/ (esbuild, entry src/main.js) + inline vendor into dist/index.html (KaTeX fonts → base64)
+│   ├── e2e.mjs             # end-to-end runner (`npm run test:e2e`); e2e-browser.mjs picks Chromium / WebKit; the scripts are test-*.mjs
+│   └── test-pure.mjs       # frontend unit tests + engineering guards (`npm test`); test-sync-policy.mjs covers the scroll-sync state machine
 ├── dist/index.html         # build output: self-contained single file (Tauri frontendDist)
-├── vendor/                 # download cache + integrity.json (.gitignore)
-├── package.json            # @tauri-apps/cli + typescript(dev) + scripts
+├── vendor/                 # vendored third-party libs + integrity.json (committed; fetched by tools/fetch-vendor.mjs)
+├── package.json            # @tauri-apps/cli + typescript(dev) + esbuild + playwright-core + scripts
 └── src-tauri/
-    ├── Cargo.toml          # tauri 2 + dialog / single-instance + encoding_rs
+    ├── Cargo.toml          # tauri 2 + dialog / single-instance / log plugins + encoding_rs
     ├── build.rs            # tauri_build::build()
     ├── tauri.conf.json     # 1200×750 window, strict CSP, icons, .md association, menu hooks
     ├── capabilities/default.json
     ├── icons/              # full icon set from `cargo tauri icon`
-    └── src/{main.rs, lib.rs}   # menus + file IO + multi-window routing + atomic write / file ownership
+    └── src/                # lib.rs (assembly: `run()`) + 9 modules: path_guard, fsx, state, windows, files, wiki, menu, ai, logging
 ```
 
 ---
@@ -226,7 +246,7 @@ markdown/
 | 창 크기 | `tauri.conf.json` → `app.windows[0]`(기본 1200×750) |
 | 아이콘 | 소스 이미지를 교체한 뒤 `npm run icon` |
 | 테마 색상 / 글꼴 | `app-shell.html` 상단의 `:root` CSS 변수 |
-| 메뉴 항목 | `src-tauri/src/lib.rs`의 `build_menu()` |
+| 메뉴 항목 | `src-tauri/src/menu.rs`의 `build_menu()` |
 | UI 문자열 / 도움말 문서 | `src/app.js`의 `I18N` / `HELP_STRINGS` |
 | 의존성 버전 | `tools/fetch-vendor.mjs` 상단의 `VERSIONS`(이후 `npm run fetch -- --force`) |
 

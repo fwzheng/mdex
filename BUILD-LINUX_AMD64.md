@@ -178,7 +178,8 @@ rm -f "$B/$APPIMAGE_NAME"
 ## 6. 验证产物
 
 ```bash
-B=src-tauri/target/release/bundle
+# 用绝对路径：换目录、进子 shell 之后依然成立（相对路径在子 shell 里 cd 之后会指到别处）
+B="$(pwd)/src-tauri/target/release/bundle"
 
 # 1) 三套产物（时间戳应为本轮 build 时间）
 find $B -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
@@ -193,7 +194,11 @@ dpkg-deb -I $B/deb/*.deb 2>/dev/null | grep -E 'Version|Package'
 rpm -qpi $B/rpm/*.rpm 2>/dev/null | grep -E 'Name|Version'
 
 # 4) 前端编入确认（dist/index.html 应为本轮重新生成，md5 随 app-shell/app.js 变化）
-md5sum dist/index.html app-shell.html
+md5sum "$PWD"/dist/index.html "$PWD"/app-shell.html
+
+# 5) 二进制一致性：看包类型标记（对 target/release/mdex 和包里的主程序各跑一次）
+marker() { grep -a -o '__TAURI_BUNDLE_TYPE_VAR_[A-Z]*' "$1" | sort -u; }
+marker "$PWD/src-tauri/target/release/mdex"      # UNK
 ```
 
 ### 验证要点（避免拿旧产物充数）
@@ -204,6 +209,10 @@ md5sum dist/index.html app-shell.html
   - 手动打包 -> `Version: 5735cc5`（本地提取的 runtime）
   - 两者都说明 AppImage 完整可运行。
 - **前端编入**：比对 `dist/index.html` 的 md5（前端变了它必须变）。
+- **二进制"对不上"先看包类型标记**：Tauri 在二进制里放了一个字符串标记 `__TAURI_BUNDLE_TYPE_VAR_UNK`，打每种包时把**副本**里最后 3 个字母改成 `DEB` / `RPM` / `APP`，`target/release/mdex` 本身保持 `UNK`。所以它与包里的二进制**恰差 3 字节**，属正常，不是包错版本。拿 `.rodata` 甚至整文件逐字节比对必然"不一致"；要看的是标记，以及标记之外有没有差异。
+- **文件数**：按 3.0.0 的 `tauri.conf.json`，deb 与 rpm 都应有 26 个文件（主程序 1 + `.desktop` 1 + PNG 图标 4 + 资源 20）。数目差得多（比如 1）先怀疑列举命令：rpm 用 `rpm -qlp`，deb 用 `dpkg-deb -c`，不要拿自写解析器的落盘结果当准。
+- **验证命令一律用绝对路径**：退出码 127 是 `command not found`——被测对象根本没执行，后面的比对却会拿空结果继续，报出假的"CONTENT DIFFERS"。看到异常结论，先确认命令真的跑到了东西。
+- **解压后不要手工补 `PathBuf` 导入**：那是 3.0.0 最早三个源码包的问题，上游已修；在新源码上补这一行会报 `unused import`。确认手里的是新包：`unzip -p mdex-src.zip src-tauri/src/lib.rs | grep -c existing_files` 输出 `2`。
 
 ---
 

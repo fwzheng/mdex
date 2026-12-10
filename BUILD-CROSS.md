@@ -41,10 +41,24 @@ unzip -o mdex-src.zip          # 顶层无包裹目录，直接在当前目录�
 - **不含**：`node_modules/`、`dist/`、`src-tauri/target/`、`src-tauri/gen/`（目标机自动生成）。
 - **vendor**：是否含 `vendor/` 取决于打包批次——若含则解压即编（跳过 §六 vendor 维护）；若不含则按 §六 从镜像补齐。各架构文档默认按"不含 vendor"给出 fetch 步骤。
 
+> **⚠ v3.0.0 起的源码包以这一段为准**（上面两条与 §六、§八 里与之相反的描述是旧版源码包的情况）：
+>
+> - 包里**恒含 `vendor/`**：解压即编，不必再走 §六 的 vendor 抓取。
+> - **不含** `bug_history.md`、`claude.md`、`BUILD-*.md`；`src-tauri/gen/` 是带上的。
+> - **不要给 `lib.rs` 补 `use std::path::PathBuf;`**。3.0.0 最早的三个源码包里，`src-tauri/src/lib.rs` 在 `#[cfg(any(target_os = "windows", target_os = "linux"))]` 块内用了 `PathBuf` 却没有导入，Windows / Linux 上编译报 `error[E0433]`——而 macOS 打包机根本不编译那一段，所以一直是绿的。后来的包已在源头修掉（逻辑挪进不做平台门控的 `windows::existing_files`）。在新源码上再补这一行会得到 `warning: unused import`。工作目录里若还留着当时手工补的版本，`unzip -o` 覆盖掉就是对的。
+> - **确认拿到的是新包**：版本号没变，不能靠版本号判断。下面两条分别输出 `2` 和 `1` 即为新包。
+>
+>   ```bash
+>   unzip -p mdex-src.zip src-tauri/src/lib.rs | grep -c existing_files      # 新包：2
+>   unzip -l mdex-src.zip | grep -c 'tools/check-xplatform.mjs'               # 新包：1
+>   ```
+>
+> - 源码包新增 `npm run check:xplatform`：把只在 Windows / Linux 上编译的门控代码，按这两个平台的编译单元再 `cargo check` 一遍。macOS 开发机上的 `cargo check` / `test` 看不到那部分代码，这个检查就是为此加的；改动 `src-tauri` 里带 `#[cfg(…)]` 的代码后跑一次。
+
 ### 3. 前端构建（生成 `dist/index.html`）
 
 ```bash
-npm install                    # 装 devDependencies（@tauri-apps/cli 等），build-html 只用 node 内置模块，理论可不装
+npm install                    # 装 devDependencies（@tauri-apps/cli、esbuild 等）。v3.0.0 起 build-html 用 esbuild 打包应用脚本，必须先装
 node tools/build-html.mjs      # app-shell.html + vendor/ + src/app.js → dist/index.html（离线单文件，字体 base64 内嵌）
 ```
 
@@ -175,9 +189,11 @@ NSISDIR=~/local/nsis/usr/share/nsis ~/local/nsis/usr/bin/makensis -DPROJECT_ROOT
 | v1.3.1 | 新增 `svg2pdf.umd.min.js` vendor（PDF 导出 SVG） | **补 vendor 文件** |
 | v1.3.2–1.3.4 | PDF 导出修复、Windows 图片渲染修复（BUG-080）等 | 仅前端 + 版本号 |
 | v1.4.0 | 前端模块化（`src/app.js`）；`integrity.json`；`encoding_rs` 依赖；原子写/并发安全 | `src/app.js` 同步即可；encoding_rs 自动下编；不需 `npm install` |
+| v3.0.0 | Rust 侧拆成 `src-tauri/src/` 下 9 个子模块；前端 `src/` 模块化（入口 `src/main.js`），`build-html` 改用 esbuild；源码包恒含 `vendor/`，不再含 `bug_history.md` / `claude.md` / `BUILD-*.md`；新增 `npm run check:xplatform` | **必须先 `npm install`**（esbuild 在 devDependencies 里）；**不需要手工补 `PathBuf` 导入**（最早的三个源码包有这个问题，见 §一.2）；验证产物时看包类型标记，见 [BUILD-LINUX_AMD64.md](BUILD-LINUX_AMD64.md) 第 6 节 |
 
 > `encoding_rs`、`svg2pdf.js` 等新增依赖一旦首次编译/下载完成，后续版本缓存命中，无需重复处理。
 > **重要**：作者会在**同一版本号内**发 hotfix（如 1.4.0 的 zip 二次更新只改 `src/app.js`，版本号没动）。判断变化**不能只看版本号**，必须 `diff` 关键文件（`app-shell.html`/`src/app.js`/`Cargo.toml`/`build-html.mjs`/`fetch-vendor.mjs`）。
+> 3.0.0 发布当天重打过多次（修复陆续并入），**版本号相同、内容不同**——用 §一.2 的两条命令确认手里的是新包。
 
 ---
 

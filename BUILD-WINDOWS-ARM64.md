@@ -6,6 +6,13 @@
 > 本指南补充作者 `BUILD-WINDOWS.md`（Windows 上原生编 x64）与 `BUILD-CROSS.md` 未覆盖的场景。
 > 已验证版本：1.3.4 / 1.4.0 / 1.4.0（同版本号 hotfix）。最后验证日期：2026-07-24。
 
+> **⚠ v3.0.0 起的源码包有三处变化**，沿用旧流程会卡在 `build-html.mjs`（已对照 3.0.0 源码包逐条实测报错，未在 Linux 主机上实编）：
+> - **必须先 `npm install`**（esbuild 在 devDependencies 里）：`build-html.mjs` 改用 esbuild 打包应用脚本，不再只用 Node 内置模块（3.3）。
+> - **包里恒含 `vendor/`**（含 `integrity.json`），解压即编；`build-html.mjs` 构建前逐文件校验哈希，**不要再把旧工作目录的 `vendor/` 拷进来**（3.2）。
+> - 前端 `src/` 模块化（入口 `src/main.js`）、Rust 拆成 `src-tauri/src/` 下多个子模块：判断变化范围要 diff **整个目录**；`package.json` 变了要重新 `npm install`（第六节）。
+>
+> 同版本号重打过多次、如何确认手里的是新包、以及**不要给 `lib.rs` 补 `PathBuf` 导入**，见 `BUILD-CROSS.md` §一.2。
+
 ---
 
 ## 一、核心思路
@@ -89,7 +96,8 @@ NSISDIR=$HOME/local/nsis/usr/share/nsis $HOME/local/nsis/usr/bin/makensis -VERSI
 ## 三、编译流程
 
 > 下文假设工作目录为 `/home/z/temp/mdex-win-arm`，源码包为 `mdex-src.zip`。
-> 新版源码直接覆盖解压即可（`unzip -o`），`vendor/`、`dist/`、`src-tauri/target/` 不在 zip 里、会保留。
+> 新版源码直接覆盖解压即可（`unzip -o`），`dist/`、`src-tauri/target/`、`node_modules/` 不在 zip 里、会保留。
+> （旧包的 `vendor/` 也不在 zip 里；**v3.0.0 起包里恒含 `vendor/`**，覆盖解压会一并更新。）
 
 ### 3.1 解压源码
 
@@ -98,11 +106,16 @@ cd /home/z/temp/mdex-win-arm
 unzip -oq mdex-src.zip
 ```
 
-zip **不含** `vendor/`（自 mdex v1.2.0 起），需单独准备（见 3.2）。
+mdex v1.2.0 起 zip **不含** `vendor/`，需单独准备（见 3.2）；**v3.0.0 起包里恒含 `vendor/`**，解压即有，这一步跳过（见 3.2 开头）。
 
 ### 3.2 准备 vendor（前端依赖）
 
 `tools/build-html.mjs` 会把 `vendor/` 下的库内联进 `dist/index.html`，**vendor 缺失则 build 直接报 ENOENT**。
+
+> **⚠ v3.0.0 起用解压出来的 `vendor/`，下面的复用 / 补单文件都不要做**（那些是不带 `vendor/` 的旧包的做法）。
+> `build-html.mjs` 构建前按 `vendor/integrity.json` 逐文件校验 sha256：`vendor/` 里**多出**的文件、哈希不符的文件、缺 `integrity.json`，都会直接中止构建。
+> 把旧工作目录的 vendor 拷进来（`cp -r /path/to/旧工作目录/vendor ./vendor` 会变成 `vendor/vendor/`）、或手工往里补文件，都会触发校验失败。
+> 万一校验失败，用包里的版本覆盖回去：`rm -rf vendor && unzip -o mdex-src.zip 'vendor/*'`。
 
 **优先复用**已有工作目录的 vendor（最快，零网络）：
 
@@ -129,19 +142,23 @@ diff tools/fetch-vendor.mjs /tmp/mdex-new/tools/fetch-vendor.mjs && echo "fetch-
   ```
   （jsDelivr 国内偶尔超时，**npmmirror 淘宝镜像更稳**。）
 
-> `build-html.mjs` 只用 Node 内置 `fs/path`，**不需要 `npm install`**。
-> v1.4.0 起 `fetch-vendor.mjs` 新增 `vendor/integrity.json`（sha256 完整性锁），
-> 但 `build-html.mjs` 不读它，复用旧 vendor 缺 integrity.json 无妨。
+> **v3.0.0 起 `build-html.mjs` 需要 `npm install`**（见 3.3）：它改用 esbuild 打包应用脚本，不再只用 Node 内置模块，
+> 没装依赖会一启动就报 `ERR_MODULE_NOT_FOUND: Cannot find package 'esbuild'`。
+> v1.4.0 起 `fetch-vendor.mjs` 新增 `vendor/integrity.json`（sha256 完整性锁）；**v3.0.0 起 `build-html.mjs` 强制校验它**，
+> 复用的旧 vendor 缺 `integrity.json` 或与锁不符，构建直接中止。
 
 ### 3.3 重建前端 dist
 
 ```bash
+npm install                 # v3.0.0 起必须：build-html 用 esbuild 打包。首次或 package.json 变了才需要（node_modules/ 会保留）
 node tools/build-html.mjs
 ls -la dist/index.html      # 应为 ~6MB（含 base64 字体）
 ```
 
+默认源慢的话换国内源：`npm install --registry=https://registry.npmmirror.com`。
+
 > **关键**：`cargo-xwin build` 是裸 `cargo build`，**不触发** `tauri.conf.json` 的 `beforeBuildCommand`。
-> 所以每次前端（`app-shell.html` / `vendor/` / `src/app.js`）变化后，**必须先手动跑 build-html.mjs** 重新生成 `dist/`，
+> 所以每次前端（`app-shell.html` / `vendor/` / `src/` 整个目录——v3.0.0 起入口是 `src/main.js`，不再只有 `src/app.js`）变化后，**必须先手动跑 build-html.mjs** 重新生成 `dist/`，
 > 否则 exe 里嵌的是旧前端。`dist/index.html` 是编译时由 `tauri-codegen` embed 进二进制的。
 
 ### 3.4 cargo-xwin 交叉编译到 ARM64
@@ -238,9 +255,10 @@ diff src-tauri/tauri.conf.json  /tmp/mdex-new/src-tauri/tauri.conf.json
 diff tools/build-html.mjs       /tmp/mdex-new/tools/build-html.mjs
 diff tools/fetch-vendor.mjs     /tmp/mdex-new/tools/fetch-vendor.mjs
 diff -rq src-tauri/src          /tmp/mdex-new/src-tauri/src
-diff -rq src                    /tmp/mdex-new/src        # app.js 等
+diff -rq src                    /tmp/mdex-new/src        # v3.0.0 起是 src/ 下多个模块，整个目录比
 diff app-shell.html             /tmp/mdex-new/app-shell.html
 diff -rq src-tauri/capabilities /tmp/mdex-new/src-tauri/capabilities
+diff package.json               /tmp/mdex-new/package.json   # v3.0.0 起构建依赖（esbuild）写在这里
 ```
 
 按 diff 结果分类处理：
@@ -248,7 +266,8 @@ diff -rq src-tauri/capabilities /tmp/mdex-new/src-tauri/capabilities
 | 情形 | 处理 | nsi |
 |---|---|---|
 | **仅 `version` 行变** | `unzip -o` → `cargo xwin build`（增量 ~1min）→ `makensis` | 改 `APP_VERSION` 一处 |
-| **前端变**（`app-shell.html` / `src/app.js` / vendor） | `unzip -o` → `node build-html.mjs` → `cargo xwin build`（重编 mdex crate）→ `makensis` | 按版本号 |
+| **`package.json` 变**（v3.0.0 起要留意） | `unzip -o` → `npm install`，再按「前端变」走 | 按版本号 |
+| **前端变**（`app-shell.html` / `src/` / vendor） | `unzip -o` → `node build-html.mjs`（首次先 `npm install`）→ `cargo xwin build`（重编 mdex crate）→ `makensis` | 按版本号 |
 | **Rust 依赖变**（Cargo.toml 新增 crate） | `unzip -o` → `cargo xwin build`（新 crate 自动下编）→ `makensis` | 按版本号 |
 | **版本号不变但 zip 更新**（同版本号 hotfix） | 同「前端变」/「Rust 变」流程，**nsi 不动** | 不改 |
 
@@ -268,7 +287,9 @@ diff -rq src-tauri/capabilities /tmp/mdex-new/src-tauri/capabilities
 |---|---|---|
 | `tauri-winres: NotAttempted("llvm-rc")` | 缺 `llvm-rc` 软链 | 见 2.3 建 `llvm-rc` → `llvm-rc-14` 软链 |
 | `cc-rs: failed to find tool "clang-cl"` | 缺 `clang-cl` 软链 | 见 2.3 建 `clang-cl` 软链 |
-| build-html `ENOENT: vendor/xxx.js` | vendor 缺该文件（build-html.mjs 新增了引用） | 见 3.2 从 npmmirror 补单文件 |
+| build-html `ENOENT: vendor/xxx.js` | vendor 缺该文件（build-html.mjs 新增了引用） | 旧包：见 3.2 从 npmmirror 补单文件；v3.0.0 起包里自带 vendor，重新解压：`rm -rf vendor && unzip -o mdex-src.zip 'vendor/*'` |
+| build-html `ERR_MODULE_NOT_FOUND: Cannot find package 'esbuild'` | v3.0.0 起要 esbuild 打包，没跑过 `npm install`（或 `package.json` 变了没重装） | 项目根目录 `npm install` 后重跑（见 3.3） |
+| build-html `供应链校验失败` / `不在锁文件中` / `vendor/integrity.json 不存在` | `vendor/` 不是源码包里那一份：拷了旧工作目录的 vendor，或手工往里补过文件（v3.0.0 起强制校验哈希） | `rm -rf vendor && unzip -o mdex-src.zip 'vendor/*'`，不要手工补 |
 | build-html `ENOENT: src/app.js` | v1.4.0+ 内联 `src/app.js`，但没解压出来 | `unzip -o mdex-src.zip` 确保 `src/app.js` 在 |
 | `rustup target add` 卡住/超时 | 默认源慢 | `RUSTUP_DIST_SERVER=https://rsproxy.cn` 镜像 |
 | exe 里嵌的是旧前端 | 没先跑 build-html.mjs 就编译 | 先 `node tools/build-html.mjs` 再 `cargo xwin build` |
@@ -294,10 +315,11 @@ cd /home/z/temp/mdex-win-arm
 
 # 0) 探查新版变化（先解临时 diff，见第六节）
 
-# 1) 覆盖解压（保留 vendor / dist / target）
+# 1) 覆盖解压（保留 dist / target / node_modules；v3.0.0 起 vendor/ 随包更新）
 unzip -oq mdex-src.zip
 
-# 2) 重建前端
+# 2) 重建前端（npm install 首次或 package.json 变了才需要——v3.0.0 起要 esbuild）
+npm install
 node tools/build-html.mjs
 
 # 3) 交叉编译 ARM64

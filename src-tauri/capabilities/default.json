@@ -15,8 +15,10 @@
     "core:window:allow-set-fullscreen",
     "core:window:allow-set-size",
     "core:window:allow-set-min-size",
-    "core:webview:allow-create-webview",
-    "opener:allow-open-url",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "http://*" }, { "url": "https://*" }]
+    },
     "opener:allow-default-urls"
   ]
 }

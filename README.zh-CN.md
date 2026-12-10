@@ -5,7 +5,7 @@
 
 </details>
 
-# MDeX v2.4.0（macOS · Windows · Linux · Tauri v2）
+# MDeX v3.0.0（macOS · Windows · Linux · Tauri v2）
 
 > **MDeX** · 读作 “em-dex”（/ˌemˈdɛks/）—— 字母 M 接 “dex”，共两个音节。
 
@@ -162,11 +162,11 @@ macOS 用 `⌘`，Windows / Linux 用 `Ctrl`。
 
 ---
 
-## 📤 导出（另存为）
+## 📤 导出
 
-点击「另存为」后选择格式：
+点击「导出」后选择格式：
 
-- **Markdown (.md)**：保存源文件，并更新当前标签的文件名与路径。
+- **Markdown (.md)**：留一份源文件副本（连同引用的图片），当前标签仍指向原文件。
 - **HTML (.html)**：导出独立 HTML 文件，内联排版 CSS + 代码高亮；数学公式保留 `$…$` 字面量，由内联 KaTeX 自动渲染。
 - **PDF 矢量打印**：调用系统打印对话框，文字与公式矢量输出，任意放大清晰。选「存储为 PDF」即可保存。
 - **LaTeX (.tex)**：转换为可编译的 `.tex` 源（含 documentclass 与宏包，数学公式原样保留），导出副本。
@@ -184,7 +184,7 @@ macOS 用 `⌘`，Windows / Linux 用 `Ctrl`。
 
 ## 🛠️ 从源码构建
 
-源代码: <https://github.com/fwzheng/mdex>. 一次性准备：`npm install` → `npm run fetch`（下载 vendor，带完整性锁）→ `npm run build:html`（把 vendor + `src/app.js` 内联进 `dist/index.html`）→ `cargo tauri dev` / `cargo tauri build`。测试：`npm test`（前端）· `npx tsc --noEmit`（类型）· `cd src-tauri && cargo test --lib`（后端）。
+源代码: <https://github.com/fwzheng/mdex>. 一次性准备：`npm install` → `npm run fetch`（下载 vendor，带完整性锁）→ `npm run build:html`（把 vendor + `src/app.js` 内联进 `dist/index.html`）→ `cargo tauri dev` / `cargo tauri build`。测试：`npm test`（前端）· `npx tsc --noEmit`（类型）· `cd src-tauri && cargo test --lib`（后端）· `npm run check:xplatform`（只在 Windows / Linux 上编译的 Rust 代码）。
 
 ---
 
@@ -194,25 +194,45 @@ macOS 用 `⌘`，Windows / Linux 用 `Ctrl`。
 markdown/
 ├── app-shell.html          # 前端外壳（HTML+CSS）；应用逻辑在 src/app.js（+ i18n.js / help.js 数据）
 ├── src/
-│   ├── app.js              # 应用逻辑（// @ts-check；由 build-html.mjs 内联进 dist）
-│   ├── i18n.js            # 17-language UI strings (pure data; window.I18N, split from app.js)
+│   ├── main.js            # entry point bundled by esbuild (import order = execution order)
+│   ├── app.js             # assembly root (// @ts-check): app-level state, wiring of the modules below, init
+│   ├── log.js             # logging & diagnostics: ring buffer, global error capture, debug tags (window.MDEX_LOG / __mdex)
+│   ├── i18n.js            # 17-language UI strings (pure data, ES module export)
+│   ├── i18n/index.mjs     # current-language state + t() (getLang / setCurLang / RTL_LANGS)
+│   ├── menu/index.mjs    # native-menu action dispatcher (createMenuDispatcher)
+│   ├── core/*.mjs         # pure-logic modules with no DOM / global access (paths, html, latex, wikilink, undo-budget, img-ref)
+│   ├── editor/*.mjs      # editor-side modules (edit helpers; nav history + undo stack + replaceRange)
+│   ├── session/drafts.mjs  # draft/session autosave (IndexedDB + localStorage fallback; createDraftStore)
+│   ├── tabs/index.mjs     # documents/tabs: open, save, save-as, close confirm, examples (createTabModule)
+│   ├── workspace/index.mjs  # folder sidebar / vault index / backlinks panel (createWorkspace)
+│   ├── sync/*.mjs        # editor↔preview sync: scroll sync = timing + policy (pure state machine) + geometry + wiring (index.mjs); click-to-locate (click.mjs)
+│   ├── render/*.mjs       # rendering: main pipeline + mermaid (index.mjs), preview virtualization, BibTeX citations
+│   ├── ui/*.mjs           # UI helpers (toast, dom, swallow, image viewer, font zoom)
+│   ├── ai/index.mjs       # AI assist panel (createAiModule(ctx): ~1000 lines, deps passed in explicitly)
+│   ├── export/*.mjs       # export pipelines: LaTeX, HTML↔Markdown, vector PDF (createXxx(deps))
 │   ├── help.js            # help-document data (HELP_STRINGS + SK/sc/CITE_HELP_*, window.HELP_DATA)
-│   └── globals.d.ts        # vendor / Window 类型声明（供类型检查）
-├── tsconfig.json           # 类型检查配置（tsc --noEmit；无打包器）
+│   ├── cm-entry.js        # CodeMirror 6 API surface → window.CM (bundled to vendor/codemirror.js by `npm run build:cm`)
+│   ├── globals.d.ts       # vendor / Window type declarations for type-checking
+│   ├── cm-globals.d.ts    # window.CM typed from the @codemirror/* packages
+│   └── app-types.d.ts     # shared app types (editor adapter, search marks, …)
+├── tsconfig.json           # 类型检查配置 (npm run typecheck)
+├── tsconfig.strict.json  # strict 白名单（已按 strict 检查的纯模块）
 ├── tools/
 │   ├── fetch-vendor.mjs    # 一次性下载依赖到 vendor/ + 完整性锁（仅准备阶段联网）
-│   ├── build-html.mjs      # 把 vendor + src/app.js + i18n.js + help.js 内联进 dist/index.html（KaTeX 字体→base64）
-│   └── test-pure.mjs       # 前端纯函数测试（npm test）
+│   ├── build-codemirror.mjs  # 把 @codemirror/* 打包成 vendor/codemirror.js，并施加 cm-patches.mjs 里声明的补丁（`--check` 逐字节校验）
+│   ├── build-html.mjs      # 用 esbuild 打包 src/（入口 src/main.js）+ 内联 vendor → dist/index.html（KaTeX 字体→base64）
+│   ├── e2e.mjs             # 端到端测试入口（npm run test:e2e）；e2e-browser.mjs 负责选 Chromium / WebKit；各脚本为 test-*.mjs
+│   └── test-pure.mjs       # 前端单元测试 + 工程护栏（npm test）；test-sync-policy.mjs 覆盖同步滚动状态机
 ├── dist/index.html         # 构建产物：自包含的单文件（Tauri 的 frontendDist）
-├── vendor/                 # 下载缓存 + integrity.json（.gitignore）
-├── package.json            # @tauri-apps/cli + typescript(dev) + 脚本
+├── vendor/                 # 下载缓存 + integrity.json
+├── package.json            # @tauri-apps/cli + typescript(dev) + esbuild + playwright-core + 脚本
 └── src-tauri/
-    ├── Cargo.toml          # tauri 2 + dialog / single-instance + encoding_rs
+    ├── Cargo.toml          # tauri 2 + dialog / single-instance / log plugins + encoding_rs
     ├── build.rs            # tauri_build::build()
     ├── tauri.conf.json     # 窗口 1200×750、严格 CSP、图标、.md 关联、菜单钩子
     ├── capabilities/default.json
     ├── icons/              # cargo tauri icon 生成的全套图标
-    └── src/{main.rs, lib.rs}   # 菜单 + 文件读写 + 多窗口路由 + 原子写 / 文件所有权
+    └── src/                # lib.rs（装配：run()）+ 9 个子模块：path_guard、fsx、state、windows、files、wiki、menu、ai、logging
 ```
 
 ---
@@ -225,10 +245,10 @@ markdown/
 | 窗口尺寸 | `tauri.conf.json` → `app.windows[0]`（默认 1200×750） |
 | 图标 | 替换源图后 `npm run icon` |
 | 主题色 / 字体 | `app-shell.html` 顶部 `:root` CSS 变量 |
-| 菜单项 | `src-tauri/src/lib.rs` 的 `build_menu()` |
+| 菜单项 | `src-tauri/src/menu.rs` 的 `build_menu()` |
 | 界面文案 / 帮助文档 | `src/i18n.js` 的 `I18N` / `src/help.js` 的 `HELP_STRINGS` |
 | 依赖版本 | `tools/fetch-vendor.mjs` 顶部 `VERSIONS`（改完 `npm run fetch -- --force`） |
-| 测试 / 类型检查 | `npm test`（前端）· `tsc --noEmit`（类型）· `cargo test --lib`（后端） |
+| 测试 / 类型检查 | `npm test`（前端）· `npm run typecheck`（类型，含 strict 白名单）· `npm run test:e2e`（端到端）· `cargo test --lib`（后端）· `npm run check:xplatform`（只在 Windows / Linux 上编译的 Rust 代码） |
 
 ---
 

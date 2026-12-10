@@ -1,10 +1,12 @@
 // CM AI 选区/光标可视化回归测试：验证 buildAiSel/aiSelRect 走 CM Decoration（替代 #editor-hl）。
 // 光标模式(零宽)→.cm-content .ai-sel:empty 闪烁竖线；选区模式→.cm-content .ai-sel 高亮；清除→消失；位置与 coordsAtPos 对齐。
-import { chromium } from 'playwright-core';
-const ROOT = '/Users/z/temp/markdown';
-const fileUrl = 'file://' + ROOT + '/dist/index.html';
-const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const b = await chromium.launch({ executablePath: CHROME, headless: true });
+import { launch } from './e2e-browser.mjs';
+import { fileURLToPath } from 'url';
+import { dirname, join } from 'path';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');   // 由文件位置推导，勿写死绝对路径
+const fileUrl = 'file://' + join(ROOT, 'dist/index.html');
+const b = await launch();   // 默认 chromium；BROWSER=webkit 切 WebKit（见 e2e-browser.mjs）
 const pg = await b.newPage({ viewport: { width: 1440, height: 900 } });
 const errs = []; pg.on('console', m => { if (m.type()==='error') errs.push(m.text().slice(0,160)); });
 await pg.goto(fileUrl); await pg.waitForSelector('.cm-editor');

@@ -19,6 +19,8 @@ const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 160)); });
 await page.goto(fileUrl);
 await page.waitForSelector('.cm-editor');
+// TRACE_SYNC=1 时打开同步滚动 trace；失败时在末尾打印决策链（事件名对应 src/sync/index.mjs 里 tr() 的调用点）。
+if (process.env.TRACE_SYNC) await page.evaluate(() => window.__mdex.debug.enable('sync'));
 await page.evaluate((md) => {
   window.__cm.dispatch({ changes: { from: 0, to: window.__cm.state.doc.length, insert: md } });
 }, MD);
@@ -28,8 +30,12 @@ async function measureAt(frac) {
   return await page.evaluate(async (f) => {
     const v = window.__cm, sd = v.scrollDOM, pv = document.getElementById('preview');
     const maxE = sd.scrollHeight - sd.clientHeight;
-    sd.scrollTop = Math.max(0, Math.min(maxE, f * maxE));
-    await new Promise(r => setTimeout(r, 500));
+    // 先派发 wheel 再滚动：BUG-150 起 editor→preview 同步要求近 600ms 内有 editor 用户输入，纯程序化赋值不触发
+    // （旧写法因此恒失败，BUG-174）。真实用户滚动必带原生事件。
+    const target = Math.max(0, Math.min(maxE, f * maxE));
+    sd.dispatchEvent(new WheelEvent('wheel', { deltaY: target >= sd.scrollTop ? 100 : -100, bubbles: true, cancelable: true }));
+    sd.scrollTop = target;
+    await new Promise(r => setTimeout(r, 900));
     const r = sd.getBoundingClientRect();
     let eOff = -1;
     const p = v.posAtCoords({ x: r.left + 30, y: r.top + sd.clientHeight / 2 });
@@ -37,11 +43,16 @@ async function measureAt(frac) {
     const pr = pv.getBoundingClientRect();
     const midAbs = pr.top + pv.clientHeight / 2;
     const proot = pv.querySelector('.vcontent') || pv;
+    // 块内像素插值：目录区单个块可跨数万字符，只拿块【起点】当"预览中心偏移"会粗到误判对齐失败。
+// 预览中心落在块内 (midAbs - top) / 高度 的位置 → 按比例映射到 [data-src-offset, data-src-end]。无 data-src-end 时退回块起点。
     let pOff = -1;
     for (let k = 0; k < proot.children.length; k++) {
-      const rr = proot.children[k].getBoundingClientRect();
+      const el = proot.children[k], rr = el.getBoundingClientRect();
       if (rr.top > midAbs) break;
-      pOff = parseInt(proot.children[k].getAttribute('data-src-offset') || '', 10);
+      const s0 = parseInt(el.getAttribute('data-src-offset') || '', 10);
+      const s1 = parseInt(el.getAttribute('data-src-end') || '', 10);
+      // 跨度 >20000 字符的块（窗口化时最后一块的 data-src-end 会延伸很远）不插值——那种区间不是块自身范围，插出来没有意义
+      pOff = (isFinite(s1) && s1 > s0 && s1 - s0 < 20000 && rr.bottom > rr.top) ? s0 + ((midAbs - rr.top) / (rr.bottom - rr.top)) * (s1 - s0) : s0;
     }
     return { eOff, pOff, pvScroll: pv.scrollTop, pvMax: pv.scrollHeight - pv.clientHeight };
   }, frac);
@@ -62,10 +73,14 @@ for (const f of fracs) {
   const pvRatio = m.pvMax ? (m.pvScroll / m.pvMax) : 0;
   const ok = !jumpToStart && aligned;
   if (!ok) fail++;
-  console.log(`  ${ok ? '✓' : '✗'} frac=${f} | edOff=${m.eOff}(行${eLine}) | pvOff=${m.pOff} | pv比例=${(pvRatio * 100).toFixed(0)}%${jumpToStart ? ' ⚠跳回开头!' : ''}${!aligned ? ' ⚠预览未跟随' : ''}`);
+  console.log(`  ${ok ? '✓' : '✗'} frac=${f} | edOff=${m.eOff}(行${eLine}) | pvOff=${Math.round(m.pOff)} | pv比例=${(pvRatio * 100).toFixed(0)}%${jumpToStart ? ' ⚠跳回开头!' : ''}${!aligned ? ' ⚠预览未跟随' : ''}`);
 }
 console.log('------------------------------------------------------------');
 console.log(fail === 0 ? '✅ 通过：滚动 content 段预览跟随，无跳回开头' : `❌ 失败 ${fail}/${fracs.length}`);
 if (errors.length) console.log('页面错误:', errors.slice(0, 3).join(' | '));
+if (process.env.TRACE_SYNC) {
+  const trace = await page.evaluate(() => window.MDEX_LOG.entries().filter((e) => e.tag === 'sync').map((e) => String(Math.round(e.t)).padStart(7) + ' ' + e.msg));
+  console.log(`--- sync trace（${trace.length} 行）---`); console.log(trace.join('\n'));
+}
 await browser.close();
 process.exit(fail === 0 ? 0 : 1);

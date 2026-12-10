@@ -1,5 +1,8 @@
 // 预览区驱动滚动复现：mouse.wheel 滚预览(模拟用户拖预览)，采集 editor/preview 状态，检测跳回。
+// "跳回"按【内容】判定（视口中心显示的源偏移不能倒退）+ editor 的 scrollTop 不能倒退；preview 的 scrollTop 单独倒退
+// 不算（换窗会把换窗前视口中心的内容放回视口中心，scrollTop 小幅回退而内容未动，见 e2e-browser.mjs 的 pvCenterOff）。
 import { chromium, webkit } from 'playwright-core';
+import { pvCenterOff } from './e2e-browser.mjs';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -53,6 +56,7 @@ for (let i = 0; i < 150; i++) {
       lastOff: last ? parseInt(last.getAttribute('data-src-offset')) : -1,
     };
   });
+  t.pOff = await page.evaluate(pvCenterOff);
   trace.push({ i, ...t });
 }
 
@@ -61,12 +65,12 @@ console.log('步 | edScroll | eOff(行) | pvScroll(ratio) | vtH vbH vcN | firstO
 for (const t of trace) {
   const prev = trace[t.i - 1];
   const edJump = prev && t.ed < prev.ed - 200;
-  const pvJump = prev && t.pv < prev.pv - 200;
-  if (edJump || pvJump) jumped = true;
-  const flag = edJump ? '⚠ed跳' : (pvJump ? '⚠pv跳' : '');
+  const contentJump = prev && t.pOff >= 0 && prev.pOff >= 0 && isFinite(t.pOff) && isFinite(prev.pOff) && t.pOff < prev.pOff - 500;   // 空白（-1）/ 巨型块（NaN）不参与比较
+  if (edJump || contentJump) jumped = true;
+  const flag = edJump ? '⚠ed跳' : (contentJump ? '⚠内容倒退' : (prev && t.pv < prev.pv - 200 ? '(scrollTop回退,内容未动)' : ''));
   console.log(`${String(t.i).padStart(2)} | ${String(t.ed).padStart(7)} | ${String(t.eOff).padStart(7)}(行${String(lineOf(t.eOff)).padStart(3)}) | ${String(t.pv).padStart(6)}(${((t.pvMax ? t.pv / t.pvMax : 0) * 100).toFixed(0).padStart(2)}%) | ${String(t.vtH).padStart(6)} ${String(t.vbH).padStart(6)} ${t.vcN} | ${t.firstOff} ${t.lastOff} ${flag}`);
 }
 console.log('------------------------------------------------------------');
-console.log(jumped ? '❌ 复现：预览滚动中出现 editor/preview 回退（跳回）' : '✓ 未复现：预览滚动 editor/preview 单调递增');
+console.log(jumped ? '❌ 复现：预览滚动中出现内容倒退 / editor 回退（跳回）' : '✓ 未复现：预览滚动内容与 editor 单调递增');
 await browser.close();
 process.exit(jumped ? 1 : 0);

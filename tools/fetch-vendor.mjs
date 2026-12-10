@@ -174,7 +174,11 @@ let prev = null;
 if (existsSync(INTEGRITY)) {
   try { prev = JSON.parse(await readFile(INTEGRITY, "utf8")); } catch (_) { prev = null; }
 }
-const files = (await walkFiles(VENDOR)).filter((p) => !p.endsWith("integrity.json"));
+// 排除 integrity.json 自身与 manifest.json：后者含 generated 时间戳，每次重跑必然变化，
+// 纳入哈希会让第二次 fetch 永远因"漂移"中止（自锁 bug）。manifest 不是 CDN 下载物，无需锁。
+const files = (await walkFiles(VENDOR)).filter(
+  (p) => !p.endsWith("integrity.json") && !p.endsWith("manifest.json")
+);
 const integ = {};
 let mismatched = 0;
 for (const p of files) {

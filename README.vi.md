@@ -6,7 +6,7 @@
 </details>
 
 
-# MDeX v2.4.0 (macOS · Windows · Linux · Tauri v2)
+# MDeX v3.0.0 (macOS · Windows · Linux · Tauri v2)
 
 > **MDeX** · đọc là "em-dex" (/ˌemˈdɛks/) — chữ M theo sau là "dex", gồm hai âm tiết.
 
@@ -163,11 +163,11 @@ Dùng `⌘` trên macOS, `Ctrl` trên Windows / Linux.
 
 ---
 
-## 📤 Xuất (Lưu thành)
+## 📤 Xuất
 
-Nhấp "Lưu thành" và chọn định dạng:
+Nhấp "Xuất" và chọn định dạng:
 
-- **Markdown (.md)**: lưu mã nguồn và cập nhật tên / đường dẫn của thẻ hiện tại.
+- **Markdown (.md)**: lưu một bản sao của tệp nguồn (kèm các hình ảnh được tham chiếu); thẻ hiện tại vẫn trỏ đến tệp gốc.
 - **HTML (.html)**: HTML khép kín kèm CSS nhúng + tô sáng mã; công thức toán được giữ dạng literal `$…$`, tự render bởi KaTeX nhúng sẵn.
 - **PDF vector**: hộp thoại in của hệ thống, xuất vector, sắc nét ở mọi mức thu phóng. Chọn "Lưu thành PDF".
 - **LaTeX (.tex)**: chuyển đổi thành mã nguồn `.tex` có thể biên dịch (kèm documentclass và các gói; công thức toán giữ nguyên). Xuất một bản sao.
@@ -195,25 +195,45 @@ Mã nguồn: <https://github.com/fwzheng/mdex>. Làm theo hướng dẫn build t
 markdown/
 ├── app-shell.html          # vỏ giao diện (HTML+CSS); logic ứng dụng nằm trong src/app.js
 ├── src/
-│   ├── app.js              # logic ứng dụng (// @ts-check; được nhúng vào dist bởi build-html.mjs)
-│   ├── i18n.js            # 17-language UI strings (pure data; window.I18N, split from app.js)
+│   ├── main.js            # entry point bundled by esbuild (import order = execution order)
+│   ├── app.js             # assembly root (// @ts-check): app-level state, wiring of the modules below, init
+│   ├── log.js             # logging & diagnostics: ring buffer, global error capture, debug tags (window.MDEX_LOG / __mdex)
+│   ├── i18n.js            # 17-language UI strings (pure data, ES module export)
+│   ├── i18n/index.mjs     # current-language state + t() (getLang / setCurLang / RTL_LANGS)
+│   ├── menu/index.mjs    # native-menu action dispatcher (createMenuDispatcher)
+│   ├── core/*.mjs         # pure-logic modules with no DOM / global access (paths, html, latex, wikilink, undo-budget, img-ref)
+│   ├── editor/*.mjs      # editor-side modules (edit helpers; nav history + undo stack + replaceRange)
+│   ├── session/drafts.mjs  # draft/session autosave (IndexedDB + localStorage fallback; createDraftStore)
+│   ├── tabs/index.mjs     # documents/tabs: open, save, save-as, close confirm, examples (createTabModule)
+│   ├── workspace/index.mjs  # folder sidebar / vault index / backlinks panel (createWorkspace)
+│   ├── sync/*.mjs        # editor↔preview sync: scroll sync = timing + policy (pure state machine) + geometry + wiring (index.mjs); click-to-locate (click.mjs)
+│   ├── render/*.mjs       # rendering: main pipeline + mermaid (index.mjs), preview virtualization, BibTeX citations
+│   ├── ui/*.mjs           # UI helpers (toast, dom, swallow, image viewer, font zoom)
+│   ├── ai/index.mjs       # AI assist panel (createAiModule(ctx): ~1000 lines, deps passed in explicitly)
+│   ├── export/*.mjs       # export pipelines: LaTeX, HTML↔Markdown, vector PDF (createXxx(deps))
 │   ├── help.js            # help-document data (HELP_STRINGS + SK/sc/CITE_HELP_*, window.HELP_DATA)
-│   └── globals.d.ts        # khai báo kiểu vendor / Window cho kiểm tra kiểu
-├── tsconfig.json           # cấu hình kiểm tra kiểu (tsc --noEmit; không bundler)
+│   ├── cm-entry.js        # CodeMirror 6 API surface → window.CM (bundled to vendor/codemirror.js by `npm run build:cm`)
+│   ├── globals.d.ts       # vendor / Window type declarations for type-checking
+│   ├── cm-globals.d.ts    # window.CM typed from the @codemirror/* packages
+│   └── app-types.d.ts     # shared app types (editor adapter, search marks, …)
+├── tsconfig.json           # cấu hình kiểm tra kiểu (npm run typecheck)
+├── tsconfig.strict.json  # danh sách trắng strict (các module thuần túy đã được kiểm tra bằng `strict: true`)
 ├── tools/
-│   ├── fetch-vendor.mjs    # một lần: tải deps vào vendor/ + khóa toàn vẹn (chỉ bước này cần mạng)
-│   ├── build-html.mjs      # nhúng vendor + src/app.js + i18n.js + help.js vào dist/index.html (font KaTeX → base64)
-│   └── test-pure.mjs       # kiểm thử hàm thuần giao diện (npm test)
+│   ├── fetch-vendor.mjs    # one-time: download deps into vendor/ + integrity lock (online only here)
+│   ├── build-codemirror.mjs  # bundle @codemirror/* into vendor/codemirror.js, applying the patches declared in cm-patches.mjs (`--check` verifies byte-for-byte)
+│   ├── build-html.mjs      # bundle src/ (esbuild, entry src/main.js) + inline vendor into dist/index.html (KaTeX fonts → base64)
+│   ├── e2e.mjs             # end-to-end runner (`npm run test:e2e`); e2e-browser.mjs picks Chromium / WebKit; the scripts are test-*.mjs
+│   └── test-pure.mjs       # frontend unit tests + engineering guards (`npm test`); test-sync-policy.mjs covers the scroll-sync state machine
 ├── dist/index.html         # đầu ra build: tệp đơn độc lập (Tauri frontendDist)
-├── vendor/                 # bộ nhớ đệm tải về + integrity.json (.gitignore)
-├── package.json            # @tauri-apps/cli + typescript(dev) + scripts
+├── vendor/                 # bộ nhớ đệm tải về + integrity.json
+├── package.json            # @tauri-apps/cli + typescript(dev) + esbuild + playwright-core + scripts
 └── src-tauri/
-    ├── Cargo.toml          # tauri 2 + dialog / single-instance + encoding_rs
+    ├── Cargo.toml          # tauri 2 + dialog / single-instance / log plugins + encoding_rs
     ├── build.rs            # tauri_build::build()
     ├── tauri.conf.json     # cửa sổ 1200×750, CSP nghiêm ngặt, biểu tượng, liên kết .md, móc menu
     ├── capabilities/default.json
     ├── icons/              # bộ biểu tượng đầy đủ từ `cargo tauri icon`
-    └── src/{main.rs, lib.rs}   # menu + IO tệp + định tuyến đa cửa sổ + ghi nguyên tử / sở hữu tệp
+    └── src/                # lib.rs (assembly: `run()`) + 9 modules: path_guard, fsx, state, windows, files, wiki, menu, ai, logging
 ```
 
 ---
@@ -226,7 +246,7 @@ markdown/
 | Kích thước cửa sổ | `tauri.conf.json` → `app.windows[0]` (mặc định 1200×750) |
 | Biểu tượng | thay ảnh nguồn, rồi `npm run icon` |
 | Màu giao diện / font | biến CSS `:root` ở đầu `app-shell.html` |
-| Mục menu | `build_menu()` trong `src-tauri/src/lib.rs` |
+| Mục menu | `build_menu()` trong `src-tauri/src/menu.rs` |
 | Chuỗi UI / tài liệu trợ giúp | `I18N` / `HELP_STRINGS` trong `src/app.js` |
 | Phiên bản dependency | `VERSIONS` ở đầu `tools/fetch-vendor.mjs` (rồi `npm run fetch -- --force`) |
 

@@ -6,7 +6,7 @@
 </details>
 
 
-# MDeX v2.4.0 (macOS · Windows · Linux · Tauri v2)
+# MDeX v3.0.0 (macOS · Windows · Linux · Tauri v2)
 
 > **MDeX** · pronounced "em-dex" (/ˌemˈdɛks/) — the letter M followed by "dex", two syllables.
 
@@ -167,11 +167,11 @@ Use `⌘` on macOS, `Ctrl` on Windows / Linux.
 
 ---
 
-## 📤 Export (Save As)
+## 📤 Export
 
-Click "Save As" and pick a format:
+Click "Export" and pick a format:
 
-- **Markdown (.md)**: save the source and update the current tab's name / path.
+- **Markdown (.md)**: save a copy of the source file (with its referenced images); the current tab stays on the original file.
 - **HTML (.html)**: self-contained HTML with inlined CSS + code highlighting; math kept as `$…$` literal, auto-rendered by inlined KaTeX.
 - **PDF vector**: system print dialog, vector output, crisp at any zoom. Choose "Save as PDF".
 - **LaTeX (.tex)**: converted to a compilable `.tex` source (with documentclass and packages; math kept as-is). Exports a copy.
@@ -189,7 +189,7 @@ Click "Save As" and pick a format:
 
 ## 🛠️ Build from source
 
-Source code: <https://github.com/fwzheng/mdex>. One-time setup: `npm install` → `npm run fetch` (downloads vendor with an integrity lock) → `npm run build:html` (inlines vendor + `src/app.js` into `dist/index.html`) → `cargo tauri dev` / `cargo tauri build`. Tests: `npm test` (frontend) · `npx tsc --noEmit` (types) · `cd src-tauri && cargo test --lib` (backend).
+Source code: <https://github.com/fwzheng/mdex>. One-time setup: `npm install` → `npm run fetch` (downloads vendor with an integrity lock) → `npm run build:html` (inlines vendor + `src/app.js` into `dist/index.html`) → `cargo tauri dev` / `cargo tauri build`. Tests: `npm test` (frontend) · `npx tsc --noEmit` (types) · `cd src-tauri && cargo test --lib` (backend) · `npm run check:xplatform` (Rust code that only Windows / Linux compile).
 
 ---
 
@@ -199,25 +199,45 @@ Source code: <https://github.com/fwzheng/mdex>. One-time setup: `npm install` �
 markdown/
 ├── app-shell.html          # frontend shell (HTML+CSS); app logic in src/app.js (+ i18n.js/help.js data)
 ├── src/
-│   ├── app.js              # application logic (// @ts-check; inlined into dist by build-html.mjs)
-│   ├── i18n.js            # 17-language UI strings (pure data; window.I18N, split from app.js)
+│   ├── main.js            # entry point bundled by esbuild (import order = execution order)
+│   ├── app.js             # assembly root (// @ts-check): app-level state, wiring of the modules below, init
+│   ├── log.js             # logging & diagnostics: ring buffer, global error capture, debug tags (window.MDEX_LOG / __mdex)
+│   ├── i18n.js            # 17-language UI strings (pure data, ES module export)
+│   ├── i18n/index.mjs     # current-language state + t() (getLang / setCurLang / RTL_LANGS)
+│   ├── menu/index.mjs    # native-menu action dispatcher (createMenuDispatcher)
+│   ├── core/*.mjs         # pure-logic modules with no DOM / global access (paths, html, latex, wikilink, undo-budget, img-ref)
+│   ├── editor/*.mjs      # editor-side modules (edit helpers; nav history + undo stack + replaceRange)
+│   ├── session/drafts.mjs  # draft/session autosave (IndexedDB + localStorage fallback; createDraftStore)
+│   ├── tabs/index.mjs     # documents/tabs: open, save, save-as, close confirm, examples (createTabModule)
+│   ├── workspace/index.mjs  # folder sidebar / vault index / backlinks panel (createWorkspace)
+│   ├── sync/*.mjs        # editor↔preview sync: scroll sync = timing + policy (pure state machine) + geometry + wiring (index.mjs); click-to-locate (click.mjs)
+│   ├── render/*.mjs       # rendering: main pipeline + mermaid (index.mjs), preview virtualization, BibTeX citations
+│   ├── ui/*.mjs           # UI helpers (toast, dom, swallow, image viewer, font zoom)
+│   ├── ai/index.mjs       # AI assist panel (createAiModule(ctx): ~1000 lines, deps passed in explicitly)
+│   ├── export/*.mjs       # export pipelines: LaTeX, HTML↔Markdown, vector PDF (createXxx(deps))
 │   ├── help.js            # help-document data (HELP_STRINGS + SK/sc/CITE_HELP_*, window.HELP_DATA)
-│   └── globals.d.ts        # vendor / Window type declarations for type-checking
-├── tsconfig.json           # type-check config (`tsc --noEmit`; no bundler)
+│   ├── cm-entry.js        # CodeMirror 6 API surface → window.CM (bundled to vendor/codemirror.js by `npm run build:cm`)
+│   ├── globals.d.ts       # vendor / Window type declarations for type-checking
+│   ├── cm-globals.d.ts    # window.CM typed from the @codemirror/* packages
+│   └── app-types.d.ts     # shared app types (editor adapter, search marks, …)
+├── tsconfig.json           # type-check config (npm run typecheck)
+├── tsconfig.strict.json  # strict allowlist (pure modules already checked with `strict: true`)
 ├── tools/
 │   ├── fetch-vendor.mjs    # one-time: download deps into vendor/ + integrity lock (online only here)
-│   ├── build-html.mjs      # inline vendor + src/app.js + i18n.js + help.js into dist/index.html (KaTeX fonts → base64)
-│   └── test-pure.mjs       # frontend pure-function tests (`npm test`)
+│   ├── build-codemirror.mjs  # bundle @codemirror/* into vendor/codemirror.js, applying the patches declared in cm-patches.mjs (`--check` verifies byte-for-byte)
+│   ├── build-html.mjs      # bundle src/ (esbuild, entry src/main.js) + inline vendor into dist/index.html (KaTeX fonts → base64)
+│   ├── e2e.mjs             # end-to-end runner (`npm run test:e2e`); e2e-browser.mjs picks Chromium / WebKit; the scripts are test-*.mjs
+│   └── test-pure.mjs       # frontend unit tests + engineering guards (`npm test`); test-sync-policy.mjs covers the scroll-sync state machine
 ├── dist/index.html         # build output: self-contained single file (Tauri frontendDist)
-├── vendor/                 # download cache + integrity.json (.gitignore)
-├── package.json            # @tauri-apps/cli + typescript(dev) + scripts
+├── vendor/                 # vendored third-party libs + integrity.json (committed; fetched by tools/fetch-vendor.mjs)
+├── package.json            # @tauri-apps/cli + typescript(dev) + esbuild + playwright-core + scripts
 └── src-tauri/
-    ├── Cargo.toml          # tauri 2 + dialog / single-instance + encoding_rs
+    ├── Cargo.toml          # tauri 2 + dialog / single-instance / log plugins + encoding_rs
     ├── build.rs            # tauri_build::build()
     ├── tauri.conf.json     # 1200×750 window, strict CSP, icons, .md association, menu hooks
     ├── capabilities/default.json
     ├── icons/              # full icon set from `cargo tauri icon`
-    └── src/{main.rs, lib.rs}   # menus + file IO + multi-window routing + atomic write / file ownership
+    └── src/                # lib.rs (assembly: `run()`) + 9 modules: path_guard, fsx, state, windows, files, wiki, menu, ai, logging
 ```
 
 ---
@@ -230,10 +250,10 @@ markdown/
 | Window size | `tauri.conf.json` → `app.windows[0]` (default 1200×750) |
 | Icons | replace the source image, then `npm run icon` |
 | Theme colors / fonts | `:root` CSS variables atop `app-shell.html` |
-| Menu items | `build_menu()` in `src-tauri/src/lib.rs` |
+| Menu items | `build_menu()` in `src-tauri/src/menu.rs` |
 | UI strings / help doc | `I18N` in `src/i18n.js` / `HELP_STRINGS` in `src/help.js` |
 | Dependency versions | `VERSIONS` atop `tools/fetch-vendor.mjs` (then `npm run fetch -- --force`) |
-| Tests / type-check | `npm test` (frontend) · `tsc --noEmit` (types) · `cargo test --lib` (backend) |
+| Tests / type-check | `npm test` (frontend) · `npm run typecheck` (types, incl. strict allowlist) · `npm run test:e2e` (end-to-end) · `cargo test --lib` (backend) · `npm run check:xplatform` (Rust code that only Windows / Linux compile) |
 
 ---
 

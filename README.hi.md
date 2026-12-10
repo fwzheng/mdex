@@ -6,7 +6,7 @@
 </details>
 
 
-# MDeX v2.4.0 (macOS · Windows · Linux · Tauri v2)
+# MDeX v3.0.0 (macOS · Windows · Linux · Tauri v2)
 
 > **MDeX** · उच्चारण "em-dex" (/ˌemˈdɛks/) — अक्षर M के बाद "dex", दो अक्षर।
 
@@ -163,11 +163,11 @@ macOS पर `⌘`, Windows / Linux पर `Ctrl` का उपयोग कर�
 
 ---
 
-## 📤 एक्सपोर्ट (इस रूप में सहेजें)
+## 📤 एक्सपोर्ट
 
-"Save As" पर क्लिक करें और कोई फ़ॉर्मैट चुनें:
+"निर्यात" पर क्लिक करें और कोई फ़ॉर्मैट चुनें:
 
-- **Markdown (.md)**: स्रोत सहेजें और वर्तमान टैब का नाम / पथ अपडेट करें।
+- **Markdown (.md)**: स्रोत फ़ाइल की एक प्रतिलिपि (इसकी छवियों सहित) सहेजता है; वर्तमान टैब मूल फ़ाइल पर ही रहता है।
 - **HTML (.html)**: इनलाइन CSS + कोड हाइलाइटिंग के साथ सेल्फ़-कंटेन्ड HTML; गणित `$…$` लिटरल के रूप में रखा गया, इनलाइन KaTeX द्वारा ऑटो-रेंडर।
 - **PDF वेक्टर**: सिस्टम प्रिंट डायलॉग, वेक्टर आउटपुट, किसी भी ज़ूम पर क्रिस्प। "Save as PDF" चुनें।
 - **LaTeX (.tex)**: कम्पाइल करने योग्य `.tex` स्रोत में कन्वर्ट (documentclass और पैकेज के साथ; गणित जैसा-है-वैसा रखा गया)। एक कॉपी एक्सपोर्ट करता है।
@@ -195,25 +195,45 @@ macOS पर `⌘`, Windows / Linux पर `Ctrl` का उपयोग कर�
 markdown/
 ├── app-shell.html          # frontend shell (HTML+CSS); app logic lives in src/app.js
 ├── src/
-│   ├── app.js              # application logic (// @ts-check; inlined into dist by build-html.mjs)
-│   ├── i18n.js            # 17-language UI strings (pure data; window.I18N, split from app.js)
+│   ├── main.js            # entry point bundled by esbuild (import order = execution order)
+│   ├── app.js             # assembly root (// @ts-check): app-level state, wiring of the modules below, init
+│   ├── log.js             # logging & diagnostics: ring buffer, global error capture, debug tags (window.MDEX_LOG / __mdex)
+│   ├── i18n.js            # 17-language UI strings (pure data, ES module export)
+│   ├── i18n/index.mjs     # current-language state + t() (getLang / setCurLang / RTL_LANGS)
+│   ├── menu/index.mjs    # native-menu action dispatcher (createMenuDispatcher)
+│   ├── core/*.mjs         # pure-logic modules with no DOM / global access (paths, html, latex, wikilink, undo-budget, img-ref)
+│   ├── editor/*.mjs      # editor-side modules (edit helpers; nav history + undo stack + replaceRange)
+│   ├── session/drafts.mjs  # draft/session autosave (IndexedDB + localStorage fallback; createDraftStore)
+│   ├── tabs/index.mjs     # documents/tabs: open, save, save-as, close confirm, examples (createTabModule)
+│   ├── workspace/index.mjs  # folder sidebar / vault index / backlinks panel (createWorkspace)
+│   ├── sync/*.mjs        # editor↔preview sync: scroll sync = timing + policy (pure state machine) + geometry + wiring (index.mjs); click-to-locate (click.mjs)
+│   ├── render/*.mjs       # rendering: main pipeline + mermaid (index.mjs), preview virtualization, BibTeX citations
+│   ├── ui/*.mjs           # UI helpers (toast, dom, swallow, image viewer, font zoom)
+│   ├── ai/index.mjs       # AI assist panel (createAiModule(ctx): ~1000 lines, deps passed in explicitly)
+│   ├── export/*.mjs       # export pipelines: LaTeX, HTML↔Markdown, vector PDF (createXxx(deps))
 │   ├── help.js            # help-document data (HELP_STRINGS + SK/sc/CITE_HELP_*, window.HELP_DATA)
-│   └── globals.d.ts        # vendor / Window type declarations for type-checking
-├── tsconfig.json           # type-check config (tsc --noEmit; no bundler)
+│   ├── cm-entry.js        # CodeMirror 6 API surface → window.CM (bundled to vendor/codemirror.js by `npm run build:cm`)
+│   ├── globals.d.ts       # vendor / Window type declarations for type-checking
+│   ├── cm-globals.d.ts    # window.CM typed from the @codemirror/* packages
+│   └── app-types.d.ts     # shared app types (editor adapter, search marks, …)
+├── tsconfig.json           # type-check config (npm run typecheck)
+├── tsconfig.strict.json  # strict सफ़ेद सूची (शुद्ध मॉड्यूल पहले से `strict: true` से जाँचे गए)
 ├── tools/
 │   ├── fetch-vendor.mjs    # one-time: download deps into vendor/ + integrity lock (online only here)
-│   ├── build-html.mjs      # inline vendor + src/app.js + i18n.js + help.js into dist/index.html (KaTeX fonts → base64)
-│   └── test-pure.mjs       # frontend pure-function tests (npm test)
+│   ├── build-codemirror.mjs  # bundle @codemirror/* into vendor/codemirror.js, applying the patches declared in cm-patches.mjs (`--check` verifies byte-for-byte)
+│   ├── build-html.mjs      # bundle src/ (esbuild, entry src/main.js) + inline vendor into dist/index.html (KaTeX fonts → base64)
+│   ├── e2e.mjs             # end-to-end runner (`npm run test:e2e`); e2e-browser.mjs picks Chromium / WebKit; the scripts are test-*.mjs
+│   └── test-pure.mjs       # frontend unit tests + engineering guards (`npm test`); test-sync-policy.mjs covers the scroll-sync state machine
 ├── dist/index.html         # build output: self-contained single file (Tauri frontendDist)
-├── vendor/                 # download cache + integrity.json (.gitignore)
-├── package.json            # @tauri-apps/cli + typescript(dev) + scripts
+├── vendor/                 # vendored third-party libs + integrity.json (committed; fetched by tools/fetch-vendor.mjs)
+├── package.json            # @tauri-apps/cli + typescript(dev) + esbuild + playwright-core + scripts
 └── src-tauri/
-    ├── Cargo.toml          # tauri 2 + dialog / single-instance + encoding_rs
+    ├── Cargo.toml          # tauri 2 + dialog / single-instance / log plugins + encoding_rs
     ├── build.rs            # tauri_build::build()
     ├── tauri.conf.json     # 1200×750 window, strict CSP, icons, .md association, menu hooks
     ├── capabilities/default.json
     ├── icons/              # full icon set from `cargo tauri icon`
-    └── src/{main.rs, lib.rs}   # menus + file IO + multi-window routing + atomic write / file ownership
+    └── src/                # lib.rs (assembly: `run()`) + 9 modules: path_guard, fsx, state, windows, files, wiki, menu, ai, logging
 ```
 
 ---
@@ -226,7 +246,7 @@ markdown/
 | विंडो आकार | `tauri.conf.json` → `app.windows[0]` (डिफ़ॉल्ट 1200×750) |
 | आइकन | स्रोत छवि बदलें, फिर `npm run icon` |
 | थीम रंग / फ़ॉन्ट | `app-shell.html` के शीर्ष पर `:root` CSS वेरिएबल |
-| मेन्यू आइटम | `src-tauri/src/lib.rs` में `build_menu()` |
+| मेन्यू आइटम | `src-tauri/src/menu.rs` में `build_menu()` |
 | UI स्ट्रिंग्स / हेल्प डॉक | `src/app.js` में `I18N` / `HELP_STRINGS` |
 | डिपेंडेंसी वर्श़न | `tools/fetch-vendor.mjs` के शीर्ष पर `VERSIONS` (फिर `npm run fetch -- --force`) |
 

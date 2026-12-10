@@ -1,6 +1,6 @@
 // CM 滚动同步回归测试：长文档（>200KB 触发窗口化）下，编辑区滚动 -> 预览中心源码偏移应与编辑区中心源码偏移一致；且不跳回文档开头。
 // 验证编辑区滚动监听是否恢复了 scheduleSync(editor,preview) + scheduleWindowRecenter()。
-import { chromium } from 'playwright-core';
+import { launch } from './e2e-browser.mjs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 
@@ -8,7 +8,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 const HTML = process.argv[2] || 'dist/index.html';
 const fileUrl = 'file://' + join(ROOT, HTML);
-const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 // 生成 ~280KB 多样长文档：标题/散文/代码块/列表/表格/公式
 function genDoc() {
@@ -27,12 +26,14 @@ function genDoc() {
   return parts.join('\n');
 }
 
-const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
 await page.goto(fileUrl);
 await page.waitForSelector('.cm-editor');
+// TRACE_SYNC=1 时打开同步滚动 trace；失败时在末尾打印决策链（谁驱动、被哪道闸拦下），见 src/app.js 的 tr() 调用点。
+if (process.env.TRACE_SYNC) await page.evaluate(() => window.__mdex.debug.enable('sync'));
 
 const MD = genDoc();
 // 经 CM view dispatch 灌入内容（设 div#editor.value 是 expando，不进 CM）
@@ -60,9 +61,15 @@ async function measureAt(scrollFrac) {
     const sd = v.scrollDOM;
     const pv = document.getElementById('preview');
     const maxE = sd.scrollHeight - sd.clientHeight;
-    sd.scrollTop = Math.max(0, Math.min(maxE, frac * maxE));
-    // 等同步 rAF + 窗口重渲
-    await new Promise(r => setTimeout(r, 450));
+    // 先派发一次 wheel 再滚动：BUG-150 起 editor→preview 同步要求"近 600ms 内有 editor 用户输入"
+    // （wheel/touchstart/pointerdown/keydown），纯程序化赋值 scrollTop 不触发同步。真实用户滚动必带原生事件，
+    // 旧版测试直接赋值 → 自 2026-08-08 起一直失败而无人发现（BUG-174）。
+    const target = Math.max(0, Math.min(maxE, frac * maxE));
+    window.MDEX_LOG.tag('sync').debug('── test-jump frac=' + frac + ' ed=' + Math.round(sd.scrollTop) + '→' + Math.round(target));
+    sd.dispatchEvent(new WheelEvent('wheel', { deltaY: target >= sd.scrollTop ? 100 : -100, bubbles: true, cancelable: true }));
+    sd.scrollTop = target;
+    // 等同步 rAF + 窗口重渲 + 大步滚动(>800px)的暂停契约静置收尾（300ms）
+    await new Promise(r => setTimeout(r, 900));
     // 编辑区中心 -> 源偏移（posAtCoords 取客户端坐标）
     const r = sd.getBoundingClientRect();
     let eOff = -1;
@@ -102,6 +109,11 @@ for (const f of fracs) {
 console.log('------------------------------------------------------------');
 console.log(fail === 0 ? '✅ 通过：编辑区滚动->预览跟随一致，无跳回开头' : `❌ 失败 ${fail}/${fracs.length}`);
 if (errors.length) console.log('页面错误:', errors.slice(0, 5).join(' | '));
+if (process.env.TRACE_SYNC) {
+  const trace = await page.evaluate(() => window.MDEX_LOG.entries().filter((e) => e.tag === 'sync').map((e) => String(Math.round(e.t)).padStart(7) + ' ' + e.msg));
+  console.log(`--- sync trace（${trace.length} 行；事件名对应 src/app.js 里 tr() 的调用点）---`);
+  console.log(trace.join('\n'));
+}
 console.log('============================================================');
 await browser.close();
 process.exit(fail === 0 ? 0 : 1);

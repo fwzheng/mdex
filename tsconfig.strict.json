@@ -1,0 +1,25 @@
+{
+  "//": "已迁移到 strict 的模块白名单（改造路线 reports/06 阶段 2.3）。做法：不改名成 .ts（纯模块要能在 node 里零依赖直接 import 单测），而是单独一份 strict 配置只圈这些文件，npm run typecheck 两份都跑；每迁一个就把路径加进 include。",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitAny": true,
+    "noImplicitThis": true,
+    "strictNullChecks": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": [
+    "src/*.d.ts",
+    "src/core/*.mjs",
+    "src/i18n/index.mjs",
+    "src/ui/dom.mjs",
+    "src/ui/swallow.mjs",
+    "src/sync/timing.mjs",
+    "src/sync/policy.mjs",
+    "src/render/anchoring.mjs",
+    "src/render/wikilinks.mjs"
+  ]
+}

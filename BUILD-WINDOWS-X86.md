@@ -4,6 +4,13 @@
 
 本文档是多次实战（v1.1.0 → v1.4.0）总结的可靠方法，涵盖一次性环境准备、每次编译流程、关键坑与故障排查。
 
+> **⚠ v3.0.0 起的源码包有三处变化**，沿用旧流程会卡在 `build-html.mjs`（已对照 3.0.0 源码包逐条实测报错，未在 Linux 主机上实编）：
+> - **必须先 `npm install`**（esbuild 在 devDependencies 里）：`build-html.mjs` 改用 esbuild 打包应用脚本，不再只用 Node 内置模块（步骤 4）。
+> - **包里恒含 `vendor/`**（含 `integrity.json`），解压即编；`build-html.mjs` 构建前逐文件校验哈希，**不要再手工往 `vendor/` 里补文件**（§5）。
+> - 前端 `src/` 模块化（入口 `src/main.js`）、Rust 拆成 `src-tauri/src/` 下多个子模块：判断变化范围要 diff **整个目录**；`package.json` 变了要重新 `npm install`（步骤 1）。
+>
+> 同版本号重打过多次、如何确认手里的是新包、以及**不要给 `lib.rs` 补 `PathBuf` 导入**，见 `BUILD-CROSS.md` §一.2。
+
 ---
 
 ## 1. 核心思路
@@ -67,6 +74,16 @@ export NSISDIR=~/local/nsis/usr/share/nsis   # nsis-common 才有 Stubs/Plugins
 
 > NSIS 3.08 **无 `!ifexist`** 指令（只有 `!if`/`!ifdef` 系列，没有文件存在判断）。
 
+### 2.5 Node 依赖（v3.0.0 起）
+
+`build-html.mjs` 自 v3.0.0 起用 esbuild 打包应用脚本，不再只用 Node 内置模块，构建前要装一次依赖。
+`node_modules/` 不在 zip 里，覆盖解压不会动它；只有首次和 `package.json` 变了才需要重装：
+
+```bash
+cd /home/z/temp/mdex_win
+npm install                   # 默认源慢的话：npm install --registry=https://registry.npmmirror.com
+```
+
 ---
 
 ## 3. 每次编译流程（更新 zip 后）
@@ -79,16 +96,20 @@ export NSISDIR=~/local/nsis/usr/share/nsis   # nsis-common 才有 Stubs/Plugins
 cd /home/z/temp/mdex_win
 unzip -o -q mdex-src.zip -d /tmp/new      # 解到临时目录对比
 # 对比关键文件
-for f in app-shell.html src/app.js src-tauri/Cargo.toml src-tauri/Cargo.lock \
+for f in app-shell.html package.json src-tauri/Cargo.toml src-tauri/Cargo.lock \
          src-tauri/tauri.conf.json src-tauri/capabilities/default.json \
-         src-tauri/src/lib.rs tools/fetch-vendor.mjs tools/build-html.mjs package.json; do
+         tools/fetch-vendor.mjs tools/build-html.mjs; do
   cmp -s "$f" "/tmp/new/$f" 2>/dev/null || echo "[不同] $f"
 done
+# 源码目录整体对比（v3.0.0 起前端是 src/ 下多个模块、Rust 是 src-tauri/src/ 下多个子模块，只看 app.js / lib.rs 会漏）
+diff -rq src           /tmp/new/src
+diff -rq src-tauri/src /tmp/new/src-tauri/src
 ```
 
 **重编快速判断法**：
 - 若 `Cargo.toml` / `tauri.conf.json` **仅 `version` 行变**（依赖声明、resources 列表未动）→ nsi 只改 `APP_VERSION` 一处，编译纯增量约 1min。
-- 若 `build-html.mjs` / `fetch-vendor.mjs` **变化** → 必须 diff 它们，看是否新增 vendor 文件引用（见 §5 vendor 维护）。
+- 若 `package.json` **不同**（v3.0.0 起才需要留意）→ 先 `npm install` 再构建前端，否则 `build-html.mjs` 报 `ERR_MODULE_NOT_FOUND: Cannot find package 'esbuild'`。
+- 若 `build-html.mjs` / `fetch-vendor.mjs` **变化** → 必须 diff 它们，看是否新增 vendor 文件引用（见 §5 vendor 维护；v3.0.0 起包里恒含 `vendor/`，不需要补）。
 - `capabilities/default.json` 加运行时权限（如 `mermaid-*`/`set-fullscreen`）→ **不影响编译**，忽略。
 - `Cargo.toml` 新增依赖 → cargo 自动从 crates.io 下编（国内可达，无需镜像）。
 
@@ -100,7 +121,8 @@ unzip -o -q mdex-src.zip                   # 覆盖源文件
 find . -name ".DS_Store" -not -path "./node_modules/*" -delete
 ```
 
-zip 不含 `vendor/` / `dist/` / `node_modules/` / `installer/` / `src-tauri/target/`，覆盖安全（这些目录保留）。
+zip 不含 `dist/` / `node_modules/` / `installer/` / `src-tauri/target/`，覆盖安全（这些目录保留）。
+**v3.0.0 起 zip 带 `vendor/`**，覆盖解压会一并更新（旧包的 zip 才不含 `vendor/`，见 §5）。
 
 ### 步骤 3：改 installer.nsi（按需）
 
@@ -117,14 +139,16 @@ zip 不含 `vendor/` / `dist/` / `node_modules/` / `installer/` / `src-tauri/tar
 ### 步骤 4：构建前端（关键，容易漏）
 
 ```bash
+npm install                  # v3.0.0 起必须：build-html 用 esbuild 打包。首次或 package.json 变了才需要（见 2.5）
 node tools/build-html.mjs
 ```
 
-`tauri.conf.json` 的 `frontendDist: ../dist`，`beforeBuildCommand: node tools/build-html.mjs`。**但 `cargo-xwin build` 是裸 cargo build，不触发 `beforeBuildCommand`**（只有 `tauri build` 才触发）。所以**每次 app-shell.html / src/app.js / vendor 变动后，必须手动跑这一步**，否则 exe 里嵌的是旧前端。
+`tauri.conf.json` 的 `frontendDist: ../dist`，`beforeBuildCommand: node tools/build-html.mjs`。**但 `cargo-xwin build` 是裸 cargo build，不触发 `beforeBuildCommand`**（只有 `tauri build` 才触发）。所以**每次 app-shell.html / `src/` / vendor 变动后，必须手动跑这一步**，否则 exe 里嵌的是旧前端。
 
 产物 `dist/index.html`（单文件离线，vendor + 应用代码全 base64/内联）。自检：脚本会扫描外链，vendor 库源码注释里的 github.com 版权链接是无害的。
 
 > v1.4.0 起应用代码从 `app-shell.html` 抽到 `src/app.js`（模块化），`build-html.mjs` 内联它到 `<!--APP:js-->`。`src/app.js` 在 zip 里，同步即可。
+> **v3.0.0 起**应用代码进一步拆成 `src/` 下的多个模块（入口 `src/main.js`，由它 `import` 其余模块），`build-html.mjs` 用 esbuild 把它们打成单个 IIFE 再内联——所以前端变化要看整个 `src/` 目录（步骤 1），并且构建前必须 `npm install`。
 
 ### 步骤 5：交叉编译 mdex.exe
 
@@ -190,6 +214,10 @@ file "$EXE"          # 应为 PE32+ executable (GUI) x86-64, for MS Windows
 
 `mdex-src.zip` 自 v1.2.0 起**不含 `vendor/`**，改 `tools/fetch-vendor.mjs` 从 CDN 下（jsDelivr `cdn.jsdelivr.net/npm` + cdnjs + esm.sh，版本固定写在脚本顶部 `VERSIONS` 字典）。
 
+> **⚠ v3.0.0 起包里恒含 `vendor/`**（含 `integrity.json`），解压即编，本节的补文件做法不要用（下面是不带 `vendor/` 的旧包的做法）。
+> `build-html.mjs` 构建前按 `vendor/integrity.json` 逐文件校验 sha256：`vendor/` 里**多出**的文件、哈希不符的文件、缺 `integrity.json`，都会直接中止构建。
+> 万一校验失败，用包里的版本覆盖回去：`rm -rf vendor && unzip -o mdex-src.zip 'vendor/*'`。
+
 **正常情况**：`vendor/` 已完整且 `build-html.mjs` 未变 → 直接复用，不必联网 fetch。
 
 **当 `build-html.mjs` / `fetch-vendor.mjs` 变化时**：必须 diff 它们，看是否新增 vendor 文件引用。若 `build-html.mjs` 新增 `read("xxx.js")` 而 `vendor/` 缺此文件 → 直接构建会抛错。补法（下单文件，比跑完整 `npm run fetch` 重下 6M 全量快得多）：
@@ -201,9 +229,12 @@ curl -fsSL https://cdn.jsdelivr.net/npm/<pkg>@<ver>/dist/<file> -o vendor/<file>
 
 历史实例：
 - v1.3.1 新增 `svg2pdf.umd.min.js`（LaTeX 导出 SVG 用）。
-- v1.4.0 `fetch-vendor.mjs` 加了 `vendor/integrity.json` sha256 完整性校验（供应链加固），但**未新增 vendor 下载**，现有 vendor 仍够用；`build-html.mjs` 不读 integrity.json。
+- v1.4.0 `fetch-vendor.mjs` 加了 `vendor/integrity.json` sha256 完整性校验（供应链加固），但**未新增 vendor 下载**，现有 vendor 仍够用；当时 `build-html.mjs` 不读 integrity.json（v3.0.0 起会读并强制校验，见上）。
 
-> `package.json` 新增 `dependencies`（如 svg2pdf.js）**不用 `npm install`**——`build-html.mjs` 从 `vendor/` 读，不从 `node_modules`。`devDependencies`（typescript/jsdom）也不影响构建，`build-html.mjs` 只用 node 内置模块。
+> `package.json` 新增 `dependencies`（如 svg2pdf.js）**不用 `npm install`**——库文件从 `vendor/` 读，不从 `node_modules`。
+> 但 **v3.0.0 起 `devDependencies` 里的 esbuild 是构建必需**：`build-html.mjs` 靠它打包应用脚本，不再只用 node 内置模块；
+> 没装会一启动就报 `ERR_MODULE_NOT_FOUND: Cannot find package 'esbuild'`。装一次即可，`package.json` 变了再装（见 2.5 / 步骤 4）。
+> typescript / jsdom 等其余 `devDependencies` 仍不影响构建。
 
 ---
 
@@ -214,7 +245,9 @@ curl -fsSL https://cdn.jsdelivr.net/npm/<pkg>@<ver>/dist/<file> -o vendor/<file>
 | `tauri-winres: NotAttempted("llvm-rc")` | 缺 `llvm-rc` 软链（§2.3） |
 | `cc-rs: failed to find tool "clang-cl"` | 缺 `clang-cl` 软链（§2.3） |
 | `cargo xwin build` 嵌的前端是旧的 | 忘了手动跑 `node tools/build-html.mjs`（§步骤4） |
-| `build-html.mjs` 抛 `read()` 错 | `vendor/` 缺新引用的文件（§5） |
+| `build-html.mjs` 抛 `read()` 错 | `vendor/` 缺新引用的文件：旧包见 §5 补单文件；v3.0.0 起包里自带 `vendor/`，`rm -rf vendor && unzip -o mdex-src.zip 'vendor/*'` 重新解压 |
+| `build-html.mjs` 一启动就报 `ERR_MODULE_NOT_FOUND: Cannot find package 'esbuild'` | v3.0.0 起需要 esbuild 打包：没跑过 `npm install`，或 `package.json` 变了没重装（§2.5 / 步骤 4） |
+| `build-html.mjs` 报 `供应链校验失败` / `不在锁文件中` / `vendor/integrity.json 不存在` | `vendor/` 不是源码包里那一份：手工补过文件，或旧工作目录里留有锁外的文件。不要手工补，`rm -rf vendor && unzip -o mdex-src.zip 'vendor/*'`（§5） |
 | makensis 找不到 Stubs/Plugins | `NSISDIR` 没指对（需 nsis-common 解压） |
 | `github.com` 连接超时 | 链路里有 GitHub 依赖，应走 cargo-xwin（微软 CDN）+ 手写 NSIS，不用 `tauri build` |
 | rustup 下载慢 | `RUSTUP_DIST_SERVER=https://rsproxy.cn` |
@@ -240,6 +273,7 @@ curl -fsSL https://cdn.jsdelivr.net/npm/<pkg>@<ver>/dist/<file> -o vendor/<file>
 | v1.3.1 | LaTeX 导出增强；新增 `svg2pdf.umd.min.js` vendor；`app_icon_path` command | **补 vendor 文件** |
 | v1.3.2-1.3.4 | PDF 导出修复、状态栏路径、Windows 图片渲染修复（BUG-080）等 | 仅前端 + 版本号 |
 | v1.4.0 | 架构升级：前端模块化（`src/app.js`）、integrity.json、`encoding_rs` 依赖、原子写/并发安全 | src/app.js 同步即可；encoding_rs 自动下编；不需 npm install |
+| v3.0.0 | 前端 `src/` 模块化（入口 `src/main.js`），`build-html` 改用 esbuild；Rust 拆成 `src-tauri/src/` 下多个子模块；源码包恒含 `vendor/` 并强制校验哈希 | **必须先 `npm install`**（esbuild 在 devDependencies 里）；不再补 vendor；判断变化要 diff 整个 `src/` 与 `src-tauri/src/` |
 
 ---
 

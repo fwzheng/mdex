@@ -751,13 +751,14 @@
   .ai-preset-new { flex: none; }
   .ai-fields-pane { flex: 1; min-width: 0; }
   #ai-preset-delete.confirming { background: #d33; color: #fff; border-color: transparent; }
-  /* 右键迷你菜单（有选区才弹） */
-  #ai-ctx { position: fixed; z-index: 9; min-width: 150px; background: var(--bg-alt);
-    border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.25);
-    padding: 4px; font-family: system-ui, sans-serif; font-size: 13px; }
-  #ai-ctx button { display: block; width: 100%; text-align: left; background: none; border: 0;
-    color: var(--fg); padding: 6px 10px; border-radius: 4px; cursor: pointer; font: inherit; font-size: 13px; }
-  #ai-ctx button:hover { background: var(--bg); }
+  /* 选区工具条：用鼠标选中编辑区文字后浮现在选区上方。右键不拦截——仍然是系统菜单（拷贝 / 粘贴 / 查询 / 翻译…） */
+  #ai-selbar { position: fixed; z-index: 9; background: var(--bg-alt);
+    border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 4px 14px rgba(0,0,0,.25);
+    padding: 3px 4px; font-family: system-ui, sans-serif; font-size: 13px; user-select: none; }
+  /* 图标（✨）与文案是两个子元素：data-i18n 只替换文案那一个，图标不会被翻译冲掉（BUG-196） */
+  #ai-selbar button { display: flex; align-items: center; gap: 6px; background: none; border: 0; white-space: nowrap;
+    color: var(--fg); padding: 5px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 13px; }
+  #ai-selbar button:hover { background: var(--bg); }
 </style>
 </head>
 <body>
@@ -770,6 +771,7 @@
     <button class="btn" data-act="close-file" data-i18n="closeFile" data-i18n-title="closeFile">关闭</button>
     <button class="btn" data-act="save" data-i18n="save" data-i18n-title="save">保存</button>
     <button class="btn" data-act="save-as" data-i18n="saveAs" data-i18n-title="saveAs">另存为</button>
+    <button class="btn" data-act="export" data-i18n="export" data-i18n-title="export">导出</button>
     <button class="btn icon" id="undo-btn" title="撤销"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M4 9h8a6 6 0 0 1 6 6"/></svg></button>
     <button class="btn icon" id="redo-btn" title="重做"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 14 20 9 15 4"/><path d="M20 9h-8a6 6 0 0 0-6 6"/></svg></button>
   </div>
@@ -919,7 +921,7 @@
   </div>
 </div>
 
-<!-- 另存为：先选导出格式（macOS 原生存盘对话框不显示格式下拉，故自绘） -->
+<!-- 导出：先选导出格式（macOS 原生存盘对话框不显示格式下拉，故自绘）。「另存为」不经过这里，直接存源文件 -->
 <div class="modal-mask" id="format-mask" hidden>
   <div class="modal-card choice-card">
     <button class="choice-close" id="format-close" title="关闭">×</button>
@@ -959,12 +961,12 @@
 <!-- AI 改写设置（端点/模型/温度/Key，存 localStorage；Key 单独存 md-ai-key，不纳入会话备份） -->
 <div class="modal-mask" id="ai-settings-mask" hidden>
   <div class="modal-card">
-    <div class="modal-msg" data-i18n="aiSettingsTitle" style="font-weight:600;">AI 辅助设置</div>
+    <div class="modal-msg" data-i18n="aiSettingsTitle" style="font-weight:600;">AI设置</div>
     <div class="ai-hint" data-i18n="aiSettingsHint"></div>
     <div class="ai-settings-layout">
       <div class="ai-preset-pane">
         <div class="ai-preset-list" id="ai-preset-list"></div>
-        <button class="btn ai-preset-new" id="ai-preset-new" data-i18n="aiPresetNew">+ 新建</button>
+        <button class="btn ai-preset-new" id="ai-preset-new"><span aria-hidden="true">+</span><span data-i18n="aiPresetNew">新建</span></button>
       </div>
       <div class="ai-fields-pane">
         <div class="ai-field"><label data-i18n="aiPresetName">配置名</label><input id="ai-set-name" data-i18n-ph="aiPresetNamePh" placeholder="我的 GPT-4o"></div>
@@ -977,7 +979,7 @@
         <div class="ai-field"><label data-i18n="aiEndpoint">端点 (Base URL)</label><input id="ai-set-endpoint" placeholder="https://api.openai.com/v1"></div>
         <div class="ai-field"><label data-i18n="aiModel">模型</label><input id="ai-set-model" placeholder="gpt-4o-mini"></div>
         <div class="ai-field"><label data-i18n="aiTemp">温度 (0–2)</label><input id="ai-set-temp" type="number" min="0" max="2" step="0.1"></div>
-        <div class="ai-field"><label data-i18n="aiKey">API Key</label><input id="ai-set-key" type="password" placeholder="sk-…"></div>
+        <div class="ai-field"><label data-i18n="aiKey">API 密钥</label><input id="ai-set-key" type="password" placeholder="sk-…"></div>
       </div>
     </div>
     <div class="modal-actions" style="margin-top:6px;">
@@ -991,7 +993,8 @@
 </div>
 
 <!-- 右键迷你菜单（编辑区有选区时弹，仅 AI 改写） -->
-<div id="ai-ctx" hidden><button id="ai-ctx-item" data-i18n="aiRewrite">✨ AI 辅助</button></div>
+<!-- 选区工具条（src/ai/index.mjs）：鼠标选中编辑区文字后浮现在选区上方，点一下打开 AI 浮层 -->
+<div id="ai-selbar" hidden><button id="ai-selbar-ai" data-i18n-title="aiRewrite" title="AI 辅助"><span aria-hidden="true">✨</span><span data-i18n="aiRewrite">AI 辅助</span></button></div>
 
 <!-- Mermaid 图查看器：点击渲染区 mermaid 图弹出大图，支持缩放/平移/全屏。文案由 mermaidI18n() 注入。 -->
 <div class="modal-mask mv-mask" id="mermaid-viewer" hidden>

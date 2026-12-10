@@ -6,7 +6,7 @@
 </details>
 
 
-# MDeX v2.4.0 (macOS · Windows · Linux · Tauri v2)
+# MDeX v3.0.0 (macOS · Windows · Linux · Tauri v2)
 
 > **MDeX** · يُنطق "em-dex" (/ˌemˈdɛks/) — الحرف M يتبعه "dex"، مقطعان لفظيان.
 
@@ -163,11 +163,11 @@ chmod +x MDeX_x.x.x_amd64.AppImage
 
 ---
 
-## 📤 التصدي (حفظ باسم)
+## 📤 التصدي
 
-انقر "حفظ باسم" واختر الصيغة:
+انقر "تصدير" واختر الصيغة:
 
-- **Markdown (.md)**: احفظ المصدر وحدِّث اسم / مسار العلامة الحالية.
+- **Markdown (.md)**: يحفظ نسخة من الملف المصدر (مع صوره)؛ وتبقى التبويب الحالي على الملف الأصلي.
 - **HTML (.html)**: ملف HTML مكتفٍ ذاتياً بـ CSS مُضمَّن وتلوين شيفرة؛ تُحفظ الرياضيات كنص `$…$` حرفي، يُعرض تلقائياً عبر KaTeX مُضمَّن.
 - **PDF متجه**: حوار طباعة النظام، خرج متجه، حاد عند أي مستوى تكبير. اختر "حفظ كـ PDF".
 - **LaTeX (.tex)**: يُحوَّل إلى مصدر `.tex` قابل للترجمة (مع documentclass والحزم؛ تُحفظ الرياضيات كما هي). يُصدِّر نسخة.
@@ -195,25 +195,45 @@ chmod +x MDeX_x.x.x_amd64.AppImage
 markdown/
 ├── app-shell.html          # frontend shell (HTML+CSS); app logic lives in src/app.js
 ├── src/
-│   ├── app.js              # application logic (// @ts-check; inlined into dist by build-html.mjs)
-│   ├── i18n.js            # 17-language UI strings (pure data; window.I18N, split from app.js)
+│   ├── main.js            # entry point bundled by esbuild (import order = execution order)
+│   ├── app.js             # assembly root (// @ts-check): app-level state, wiring of the modules below, init
+│   ├── log.js             # logging & diagnostics: ring buffer, global error capture, debug tags (window.MDEX_LOG / __mdex)
+│   ├── i18n.js            # 17-language UI strings (pure data, ES module export)
+│   ├── i18n/index.mjs     # current-language state + t() (getLang / setCurLang / RTL_LANGS)
+│   ├── menu/index.mjs    # native-menu action dispatcher (createMenuDispatcher)
+│   ├── core/*.mjs         # pure-logic modules with no DOM / global access (paths, html, latex, wikilink, undo-budget, img-ref)
+│   ├── editor/*.mjs      # editor-side modules (edit helpers; nav history + undo stack + replaceRange)
+│   ├── session/drafts.mjs  # draft/session autosave (IndexedDB + localStorage fallback; createDraftStore)
+│   ├── tabs/index.mjs     # documents/tabs: open, save, save-as, close confirm, examples (createTabModule)
+│   ├── workspace/index.mjs  # folder sidebar / vault index / backlinks panel (createWorkspace)
+│   ├── sync/*.mjs        # editor↔preview sync: scroll sync = timing + policy (pure state machine) + geometry + wiring (index.mjs); click-to-locate (click.mjs)
+│   ├── render/*.mjs       # rendering: main pipeline + mermaid (index.mjs), preview virtualization, BibTeX citations
+│   ├── ui/*.mjs           # UI helpers (toast, dom, swallow, image viewer, font zoom)
+│   ├── ai/index.mjs       # AI assist panel (createAiModule(ctx): ~1000 lines, deps passed in explicitly)
+│   ├── export/*.mjs       # export pipelines: LaTeX, HTML↔Markdown, vector PDF (createXxx(deps))
 │   ├── help.js            # help-document data (HELP_STRINGS + SK/sc/CITE_HELP_*, window.HELP_DATA)
-│   └── globals.d.ts        # vendor / Window type declarations for type-checking
-├── tsconfig.json           # type-check config (tsc --noEmit; no bundler)
+│   ├── cm-entry.js        # CodeMirror 6 API surface → window.CM (bundled to vendor/codemirror.js by `npm run build:cm`)
+│   ├── globals.d.ts       # vendor / Window type declarations for type-checking
+│   ├── cm-globals.d.ts    # window.CM typed from the @codemirror/* packages
+│   └── app-types.d.ts     # shared app types (editor adapter, search marks, …)
+├── tsconfig.json           # type-check config (npm run typecheck)
+├── tsconfig.strict.json  # قائمة سماح strict (الوحدات النقية مدققة بالفعل بخيار `strict: true`)
 ├── tools/
 │   ├── fetch-vendor.mjs    # one-time: download deps into vendor/ + integrity lock (online only here)
-│   ├── build-html.mjs      # inline vendor + src/app.js + i18n.js + help.js into dist/index.html (KaTeX fonts → base64)
-│   └── test-pure.mjs       # frontend pure-function tests (npm test)
+│   ├── build-codemirror.mjs  # bundle @codemirror/* into vendor/codemirror.js, applying the patches declared in cm-patches.mjs (`--check` verifies byte-for-byte)
+│   ├── build-html.mjs      # bundle src/ (esbuild, entry src/main.js) + inline vendor into dist/index.html (KaTeX fonts → base64)
+│   ├── e2e.mjs             # end-to-end runner (`npm run test:e2e`); e2e-browser.mjs picks Chromium / WebKit; the scripts are test-*.mjs
+│   └── test-pure.mjs       # frontend unit tests + engineering guards (`npm test`); test-sync-policy.mjs covers the scroll-sync state machine
 ├── dist/index.html         # build output: self-contained single file (Tauri frontendDist)
-├── vendor/                 # download cache + integrity.json (.gitignore)
-├── package.json            # @tauri-apps/cli + typescript(dev) + scripts
+├── vendor/                 # vendored third-party libs + integrity.json (committed; fetched by tools/fetch-vendor.mjs)
+├── package.json            # @tauri-apps/cli + typescript(dev) + esbuild + playwright-core + scripts
 └── src-tauri/
-    ├── Cargo.toml          # tauri 2 + dialog / single-instance + encoding_rs
+    ├── Cargo.toml          # tauri 2 + dialog / single-instance / log plugins + encoding_rs
     ├── build.rs            # tauri_build::build()
     ├── tauri.conf.json     # 1200×750 window, strict CSP, icons, .md association, menu hooks
     ├── capabilities/default.json
     ├── icons/              # full icon set from `cargo tauri icon`
-    └── src/{main.rs, lib.rs}   # menus + file IO + multi-window routing + atomic write / file ownership
+    └── src/                # lib.rs (assembly: `run()`) + 9 modules: path_guard, fsx, state, windows, files, wiki, menu, ai, logging
 ```
 
 ---
@@ -226,7 +246,7 @@ markdown/
 | حجم النافذة | `tauri.conf.json` ← `app.windows[0]` (الافتراضي 1200×750) |
 | الأيقونات | استبدل الصورة المصدرية، ثم `npm run icon` |
 | ألوان السمة / الخطوط | متغيرات CSS في `:root` أعلى `app-shell.html` |
-| عناصر القائمة | `build_menu()` في `src-tauri/src/lib.rs` |
+| عناصر القائمة | `build_menu()` في `src-tauri/src/menu.rs` |
 | نصوص الواجهة / وثيقة المساعدة | `I18N` / `HELP_STRINGS` في `src/app.js` |
 | إصدارات الاعتمادات | `VERSIONS` أعلى `tools/fetch-vendor.mjs` (ثم `npm run fetch -- --force`) |
 

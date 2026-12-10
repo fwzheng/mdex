@@ -1,6 +1,6 @@
 [package]
 name = "mdex"
-version = "2.4.0"
+version = "3.0.0"
 description = "macOS 离线 Markdown 阅读编辑器"
 authors = ["fw@spinss.cn"]
 license = "Apache-2.0"
@@ -15,9 +15,14 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["devtools"] } # TEMP: Windows AI 窗卡死诊断,open_devtools 需此 feature;定位后改回 []
+tauri = { version = "2", features = [] } # devtools 仅诊断用（BUG-154b Windows AI 窗卡死），发布版关闭;调试期可临时改回 ["devtools"]
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+# 日志（改造路线 reports/06 阶段 0）：log 门面 + 官方日志插件（stdout / webview 控制台 / 应用日志目录）。
+# 此前线上问题完全不可观测；现在前端 error 经 write_log 命令、Rust 事件、panic 都落到同一个日志文件。
+# 注：新版插件没有 `time` 特性（加上会解析失败），不要照旧文档加。
+log = "0.4"
+tauri-plugin-log = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "macros"] }

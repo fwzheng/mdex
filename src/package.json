@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "src/ 下的 .js 一律按 ES 模块处理：Node 要直接 import 这些文件做单元测试（tools/test-pure.mjs），esbuild 与 tsc 遵循同一约定。只作用于本目录，不影响根目录与 tools/。"
+}
